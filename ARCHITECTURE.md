@@ -20,7 +20,8 @@ Read downwards; a module may import anything below it and nothing above.
 The contract is in `pyproject.toml` under `[tool.importlinter]`, so this is
 checked, not claimed.
 
-    scripts | orchestration
+    scripts
+    orchestration
     rl | subsymbolic
     utils.plotting
     data.datasets
@@ -33,11 +34,11 @@ analysis layer. `rl` and `subsymbolic` are held independent of each other -
 they are alternative answers to the same question, joined by
 `orchestration`, and an import either way would make one unrunnable without
 the other's dependencies (`rl` alone pulls torch, stable-baselines3 and
-gymnasium).
+gymnasium). `scripts` is above `orchestration` because it measures it.
 
 Four imports are exempted in the contract, listed there with the reason.
 Two of them are `rl/arc_task.py`, the task container with the highest fan-in
-in the repository (15), which is not an RL module - and those two are
+in the repository, which is not an RL module - and those two are
 cosmetic. Importing it pulls in `rl` and `rl.arc_task` and nothing else: no
 torch, no gymnasium. So the two indirect chains by which `subsymbolic`
 reaches `rl` cost nothing at runtime, and moving the file would tidy the
@@ -51,11 +52,14 @@ nothing.
 | run the whole pipeline on one task | `orchestration/__main__.py`, `orchestration/graph.py`; with the order of trust below, `orchestration/hierarchy.py:solve_with_hierarchy` |
 | who is believed when the sources disagree | `orchestration/hierarchy.py`: symbolic (checked against the training pairs), then RL (closed every training pair - `rl/rl_module.py`) and the model, each only if a second model agrees (`subsymbolic/answer_check.py:LlmVerifier`) |
 | how a grid becomes objects | `symbolic/objects_analysis.py` (`GridObject`, the component retrieval) |
+| the shortest rule for a cell that reproduces every pair | `symbolic/rule_search.py:search` over the features of `symbolic/cell_features.py`; behind one whole-grid transformation, `symbolic/transformed_rules.py` and `symbolic/grid_transforms.py:TRANSFORMS` |
+| a symbolic answer checked before it is believed | `symbolic/symbolic_module.py:checked_solve` (each training pair held out in turn) |
+| one answer out of several sources' | `orchestration/source_selection.py`, scored by `scripts/source_answers.py` |
 | what the analyser claims about a task | `symbolic/findings.py`, then `symbolic/summaries.py` |
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
-| the search over object actions | `rl/mcts.py`; `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
+| the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
 | what the agent's action is made of | `rl/action_structure.py` (type, colour, direction as separate choices) |
@@ -68,6 +72,9 @@ nothing.
 | asking the model again with what was wrong | `orchestration/refine.py` (the loop), `orchestration/feedback.py` (the history, the reasons) |
 | the model asking for information | `orchestration/tools.py` (`REQUEST: summary` / `search_hints`) |
 | where a run's time goes | `orchestration/trace.py`, read by `orchestration/run.py` (the driver) |
+| what can be computed for a prompt without a model | `orchestration/data_requests.py:AIDS`, put in by `orchestration/llm_only.py --aids` |
+| the task files of either dataset | `data/datasets/splits.py:load_split` (`ARC`, `ARC2`) |
+| what runs on Kaggle, and what has run | `scripts/kaggle_queue.py`, `data/experiments/queue.json`, the jobs beside it and their results in `runs/kaggle` |
 | comparing two prompt arms | `scripts/compare_llm_arms.py` |
 | which tasks each way of solving solves, and what they add to one another | `scripts/solved_by_source.py`, reading the files the measuring scripts write |
 | measuring the search over the dataset | `scripts/compare_reward_approaches.py`, `scripts/search_budget.py`, then `scripts/harvest_traces.py` |
@@ -78,7 +85,11 @@ nothing.
 finds objects and their properties, `summaries` and `patterns` compare
 input against output across examples, `findings` is the typed result -
 the contract everything downstream reads - and `symbolic_module` wraps the
-solvers that answer some tasks outright. It is the only layer that claims
+solvers that answer some tasks outright. Beside the analysis, and
+independent of it, is the rule search: `cell_features` describes each cell,
+`rule_search` looks for the shortest rule over those features that every
+pair obeys, and `transformed_rules` does so behind one of the whole-grid
+transformations of `grid_transforms`. It is the only layer that claims
 to *understand* a task, and the only one whose output a human can check by
 reading it.
 
@@ -108,13 +119,14 @@ paths - symbolic first, then RL in a background process beside the model -
 and leaves the choice of answer to a decision function; `hierarchy` is the
 one that ranks them by what each can show for its answer without the target
 (symbolic: its rule reproduces every training pair; RL: the policy closed
-every training pair, a gate that on 945 runs the held-out pair followed in
-one case of four - so a second model must agree; the model: nothing, until a
-second model agrees). `context`
+every training pair, which is far from proof - see
+`rl/rl_module.py` - so a second model must agree; the model: nothing, until a
+second model agrees). The rule search is not in that order yet: its answers
+are made and weighed offline (`source_selection`). `context`
 adds the search's verified hint to the model's prompt.
 
 **`data`** is configuration and datasets: the action vocabulary and agent
-rosters in `configs`, ARC itself in `datasets/ARC`, prompt templates in
+rosters in `configs`, ARC-AGI-1 in `datasets/ARC` and ARC-AGI-2 in `datasets/ARC2`, prompt templates in
 `prompts`. Beside the task files, `datasets/ARC/idx2agent.pkl` labels each
 task with the agent that suits it, and `evaluation_difficulty.json` grades
 the 400 evaluation tasks by hand (easy, medium, hard, very_hard,
@@ -126,12 +138,18 @@ it is left out of the LLM runs). `task2difficulty.json` is not that
 grade - it says 'easy' for every training task and 'hard' for every
 evaluation one.
 
-**`scripts`** are the measurement tools (`compare_llm_arms`,
-`compare_reward_approaches`, `search_budget`, `harvest_traces`,
-`symbolic_coverage`, `solved_by_source`, `prompt_variants`, plus
-`module_map` and `sync_llm_kit`). They are not part of any run -
+**`scripts`** are the measurement tools. They are not part of any run -
 each exists because a question came up that the code could not answer by
-being read.
+being read, and its docstring says which. By what they measure: the search
+(`search_budget`, `search_census`, `stroke_census`,
+`compare_reward_approaches`, `harvest_traces`), the symbolic layer
+(`symbolic_coverage`, `rule_probe`, `transform_probe`, `failure_probe`,
+`feature_probe`, `check_invariants`), training (`rl_compare`,
+`rl_evaluation`), prompts (`compare_llm_arms`, `prompt_variants`,
+`run_prompt_variants`, `prompt_oracles`, `tpu_gemma_probe`), and the sources
+together (`solved_by_source`, `source_answers`). The rest is upkeep:
+`module_map`, `sync_llm_kit`, and the Kaggle queue (`kaggle_queue`,
+`kaggle_launch`, `kaggle_worker`).
 
 **`utils`** is plotting and small shared helpers.
 
@@ -194,6 +212,15 @@ Around that rule there are options, each off by default and each leaving the rul
 - **Prompt `blocks` and `resolvers` are separate lists.** A block whose
   name matches a resolver is computed; otherwise a template of that name is
   rendered. `overrides` wins over both.
+- **Background is decided in two ways.** The rule search takes the most
+  common colour, 0 on a tie (`symbolic/cell_features.py:background`); the
+  analysis (`symbolic/utils.py:resolve_background`) may say a grid has none.
+- **Most measuring scripts read only a task's first test input.** 19 tasks
+  of the ARC-AGI-1 evaluation split have more than one, and 49 of the 120 of
+  ARC-AGI-2. `rule_probe` and `transform_probe` score them all.
+- **ARC-AGI-2's training split holds most of ARC-AGI-1**: 391 of its training
+  tasks and 376 of its evaluation tasks. Anything learnt from the one has
+  seen the other.
 - **Search shards are only poolable within one vocabulary.** Action 47 is a
   name, not a number.
 - **A hint is said only when it is verified.** `hints_for` reproduces every
@@ -337,7 +364,7 @@ graph TD
 | `subsymbolic.subsymbolic_module` | 7 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
-| `symbolic.cell_features` | 3 |
+| `symbolic.cell_features` | 4 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 1 |

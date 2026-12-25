@@ -15,28 +15,25 @@ The ARC-AGI dataset has evolved through three primary iterations, each expanding
 
 ## Proposed Approach: A Neuro-Symbolic Multi-Agent Architecture
 
-This repository introduces a novel framework tailored for the ARC-AGI challenge, built on the synthesis of **Multi-Agent Systems (MAS)** and **Neuro-Symbolic AI**. The core objective of this architecture is to maximize flexibility in both task distribution and feature processing.
+This repository tries several ways of solving an ARC task side by side and joins them with an orchestrator, rather than building one solver. The design combines **Multi-Agent Systems (MAS)** with **Neuro-Symbolic AI**, and each way works on its own representation of a task:
 
-### Key Concepts
+* **Symbolic:** exact rules, structural descriptions and discrete transformations, each checked against the training pairs.
+* **Sub-symbolic:** a language model that is shown the task and, optionally, what the other two found about it.
+* **Interactive:** the grid as an environment that a tree search and a reinforcement-learning agent act on.
 
-1. **Agent Specialization:** At the multi-agent level, the system dynamically distributes responsibilities. Instead of a monolithic solver, specialized agents tackle different cognitive and procedural aspects of a given ARC task.
-2. **Tri-Modal Task Representation:** To handle the extreme diversity of ARC grids, each agent is equipped to process features using three distinct conceptual representations:
-   * **Symbolic:** Exact rule-based logic, structural representations, and discrete transformations.
-   * **Sub-symbolic:** Neural-based pattern recognition, latent embeddings, and heuristic approximations.
-   * **Interactive:** Environment-driven exploration, trial-and-error state manipulation, and iterative feedback loops.
+What decides between their answers is the evidence each can show without the target: a rule that reproduces a training pair it was not fitted on is trusted more than a policy that closed every pair, and that more than a model's own word (see [ARCHITECTURE.md](ARCHITECTURE.md), "Hypotheses, evidence, and who decides").
 
 ---
 
 ## Implementation
 
-The repository structure mirrors the tri-modal design directly:
-
-* `symbolic/` — the **Symbolic** path: rule-based solvers and structural task analysis.
-* `subsymbolic/` — the **Sub-symbolic** path: LLM prompt construction and inference backends.
-* `rl/` — the **Interactive** path: the ARC grid-world environment and RL-based training.
-* `orchestration/` — implements the integration of these three concepts into the actual multi-agent system: a coordinator/agent graph (built on LangGraph) that embodies the approach's core idea in line with current multi-agent system design practice, rather than hardcoding a single solving strategy.
-
-Supporting code lives alongside these: `data/` holds datasets, prompt templates, and per-module configs; `utils/` holds repository-wide helpers not tied to one conceptual approach; `scripts/` holds the measurement tools (comparing prompt arms, measuring the search over a dataset); `tests/` holds the test suite.
+* `symbolic/` - the **symbolic** path: solvers, the cell-rule search, and the analysis of a task into findings.
+* `subsymbolic/` - the **sub-symbolic** path: prompt construction and inference backends.
+* `rl/` - the **interactive** path: the grid environment, the tree search over its actions, and PPO training per task.
+* `orchestration/` - the coordinator/agent graph (LangGraph) that runs the three and chooses an answer.
+* `data/` - datasets (ARC-AGI-1 and ARC-AGI-2), prompt templates, per-module configs, and the records of past experiments in `data/experiments/`.
+* `scripts/` - the measuring tools, and the queue that runs them on Kaggle.
+* `utils/`, `tests/` - shared helpers and the test suite.
 
 `ARCHITECTURE.md` says how the packages depend on each other, where to start reading for a given question, and what tends to bite. Its module map at the bottom is generated (`python scripts/module_map.py --write`), and the layering it describes is a checked contract (`lint-imports`).
 
@@ -44,9 +41,9 @@ Supporting code lives alongside these: `data/` holds datasets, prompt templates,
 
 ```
 pip install -e ".[rl,test]"          # or the extras you need: hf, vllm, llama-cpp, openrouter, logging
-                                     # ruff and import-linter are in the dev group: uv sync --group dev
-pytest                               # the test suite
-ruff check .                         # lint
+uv sync --extra rl --extra test      # the same at the versions of uv.lock, with the dev tools (ruff, import-linter)
+pytest                               # the test suite, a few minutes
+ruff check .                         # lint and import order (--fix sorts the imports)
 lint-imports                         # the layering contract
 python scripts/module_map.py --check # ARCHITECTURE.md's module map is current
 python -m orchestration              # one task through the coordinator -> agent -> module graph
@@ -54,11 +51,9 @@ python -m orchestration              # one task through the coordinator -> agent
 
 ---
 
-## Repository Status & Experimental Data
+## Status
 
-Currently, the `main` branch contains the implementation of the **core components and foundational architecture** of our approach.
-
-⚠️ **Experimental Hold:** The full experimental pipeline, specific solver configurations, and benchmark evaluations remain private at this time. To maintain integrity during the ongoing stage of the challenge, the experimental branch will remain hidden. The complete codebase and results will be fully open-sourced upon the conclusion of the current challenge phase and the subsequent publication of our accompanying research paper.
+This is ongoing research. The code and the records of the experiments so far (`data/experiments/`) are in this repository; the evaluation is not finished, so nothing here should be read as a benchmark result. The results will be written up in the accompanying paper.
 
 ---
 

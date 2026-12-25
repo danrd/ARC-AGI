@@ -4982,6 +4982,32 @@
    ],
    "cleaned": true,
    "collect_tries": 0
+  },
+  {
+   "name": "arc2_llm_only",
+   "resource": "gpu",
+   "shards": 1,
+   "status": "queued",
+   "setup": [
+    "bash /tmp/ARC-AGI/scripts/install_llama_gpu.sh"
+   ],
+   "extras": "rl",
+   "note": "ARC-AGI-2 evaluation (все 120 задач): Gemma 4 31B без саммари/хинтов/грамматики, 8 ч",
+   "result": [],
+   "cleaned": false,
+   "collect_tries": 0
+  },
+  {
+   "name": "arc2_rl_eval",
+   "resource": "cpu",
+   "shards": 5,
+   "status": "queued",
+   "setup": [],
+   "extras": "rl",
+   "note": "ARC-AGI-2 evaluation: объектный RL (o_spatial, сид 0) на 80 задачах same-shape, не решённых модулями; каждый блокнот сам сужает конфиги, 8 ч",
+   "result": [],
+   "cleaned": false,
+   "collect_tries": 0
   }
  ]
 }

@@ -217,8 +217,10 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from data.datasets.splits import DATASETS, load_split  # noqa: E402 - after the path is set
 
 DATA = REPO_ROOT / "data" / "datasets" / "ARC"
+_DEFAULT_DATA = DATA
 DELTAS = ["delta_input", "delta_target"]
 DEFAULT_ELEMENTS = ["objects_emb", "relations_emb", *DELTAS]
 #: Steps of one run: the full length, not the shortened series' 100k.
@@ -369,29 +371,32 @@ def arm_settings(arm):
 # tasks and their narrowed configs
 # ---------------------------------------------------------------------------
 
-def load_task(task_id, split="training"):
+def load_task(task_id, split="training", dataset="ARC"):
     """An ARCTask with its agent label read from idx2agent.pkl."""
     from rl.arc_task import ARCSubtask, ARCTask
 
-    with open(DATA / f"{split}_challenges.json") as handle:
-        challenges = json.load(handle)
-    with open(DATA / f"{split}_solutions.json") as handle:
-        solutions = json.load(handle)
+    if dataset == "ARC" and DATA != _DEFAULT_DATA:
+        with open(DATA / f"{split}_challenges.json") as handle:
+            challenges = json.load(handle)
+        with open(DATA / f"{split}_solutions.json") as handle:
+            solutions = json.load(handle)
+    else:
+        challenges, solutions = load_split(split, dataset)
     challenge = challenges[task_id]
     task = ARCTask(label=task_id,
                    subtasks=[ARCSubtask(f"{task_id}_{i}", np.array(p["input"]), np.array(p["output"]))
                              for i, p in enumerate(challenge["train"])],
                    test_inp=np.array(challenge["test"][0]["input"]), test_out=np.array(solutions[task_id][0]))
-    if split == "training":
+    if dataset == "ARC" and split == "training":
         with open(DATA / "idx2agent.pkl", "rb") as handle:
             labels = pickle.load(handle)
         task.agent = labels.get(list(challenges).index(task_id))
     return task
 
 
-def narrow(tasks, out, split="training"):
-    """Write each task's narrowed rl_config to `out` (marked with its `split` when that is not the training one, which
-    is where one_run finds the task), one task at a time: a
+def narrow(tasks, out, split="training", dataset="ARC"):
+    """Write each task's narrowed rl_config to `out` (marked with its `split` when that is not the training one, and
+    its `dataset` when that is not ARC, which is where one_run finds the task), one task at a time: a
     task already in the file is kept and not searched again, so a run cut
     short resumes. The search is random, which is why the result is kept and
     every arm, seed and machine trains over this one."""
@@ -405,12 +410,14 @@ def narrow(tasks, out, split="training"):
     for task_id in tasks:
         if task_id in configs:
             continue
-        task = load_task(task_id, split)
+        task = load_task(task_id, split) if dataset == "ARC" else load_task(task_id, split, dataset)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             config = narrowed_for_task(task, rl_config)
         config["feasible_actions"] = {int(k): v for k, v in config["feasible_actions"].items()}
         if split != "training":
             config["split"] = split
+        if dataset != "ARC":
+            config["dataset"] = dataset
         configs[task_id] = config
         print(task_id, getattr(task, "agent", None), config["addressing"], len(config["feasible_actions"]),
               "actions", flush=True)
@@ -489,7 +496,8 @@ def one_run(config, arm, seed, steps, task_id):
 
     elements, settings = arm_settings(arm)
     config = dict(config)
-    task = load_task(task_id, config.pop("split", "training"))
+    split, dataset = config.pop("split", "training"), config.pop("dataset", "ARC")
+    task = load_task(task_id, split) if dataset == "ARC" else load_task(task_id, split, dataset)
     config = dict(config, seed=seed, total_steps=steps, log_path=f"/tmp/rl_compare/{task_id}_{arm}_{seed}/")
     # The stored configs hold what the search kept, in the colours the examples' answers were reached in; the
     # vocabulary trained with has every colour the task shows (narrowed_for_task does the same).
@@ -622,6 +630,7 @@ def build_parser():
     narrowing = sub.add_parser("narrow", help="write each task's narrowed rl_config")
     narrowing.add_argument("--tasks", nargs="*", default=list(DEFAULT_TASKS))
     narrowing.add_argument("--out", default="rl_compare_configs.json")
+    narrowing.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
     narrowing.add_argument("--split", default="training", choices=("training", "evaluation"))
     training = sub.add_parser("train", help="run one shard of the (task, arm, seed) grid")
     training.add_argument("--configs", default="rl_compare_configs.json")
@@ -656,7 +665,7 @@ def main():
               file=sys.stderr)
         print(" ".join(chosen))
     elif args.command == "narrow":
-        narrow(args.tasks, args.out, args.split)
+        narrow(args.tasks, args.out, args.split, args.dataset)
     elif args.command == "train":
         with open(args.configs) as handle:
             configs = json.load(handle)

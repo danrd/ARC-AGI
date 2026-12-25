@@ -1,0 +1,24 @@
+{
+ "steps": [
+  {
+   "name": "arc2_rl_eval",
+   "command": [
+    "scripts/rl_evaluation.py",
+    "--dataset",
+    "ARC2",
+    "--tasks-file",
+    "data/experiments/arc2_rl_eval_tasks.json",
+    "--shard",
+    "{shard}",
+    "--shards",
+    "{shards}",
+    "--workers",
+    "4",
+    "--hours",
+    "8",
+    "--out",
+    "{out}.jsonl"
+   ]
+  }
+ ]
+}

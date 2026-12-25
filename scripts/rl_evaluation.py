@@ -18,6 +18,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from data.datasets.splits import DATASETS  # noqa: E402 - after the path is set
 from scripts.rl_compare import ARMS, STEPS, narrow, train  # noqa: E402 - after the path is set
 
 SPLIT = "evaluation"
@@ -27,12 +28,13 @@ def my_tasks(tasks, shard, shards):
     return tasks[shard::shards]
 
 
-def narrowed(tasks, workers, directory):
+def narrowed(tasks, workers, directory, dataset="ARC"):
     """The configs of `tasks`, narrowed by `workers` processes that each take every workers-th task."""
     chunks = [tasks[i::workers] for i in range(workers) if tasks[i::workers]]
     paths = [str(Path(directory) / f"narrow_{i}.json") for i in range(len(chunks))]
     context = multiprocessing.get_context("spawn")
-    processes = [context.Process(target=narrow, args=(chunk, path, SPLIT)) for chunk, path in zip(chunks, paths)]
+    extra = () if dataset == "ARC" else (dataset,)
+    processes = [context.Process(target=narrow, args=(chunk, path, SPLIT, *extra)) for chunk, path in zip(chunks, paths)]
     for process in processes:
         process.start()
     for process in processes:
@@ -49,6 +51,7 @@ def narrowed(tasks, workers, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tasks-file", required=True, help="JSON list of evaluation task ids")
+    parser.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
     parser.add_argument("--arms", nargs="+", default=["o_spatial"], choices=sorted(ARMS))
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--steps", type=int, default=STEPS)
@@ -61,7 +64,8 @@ def main():
     started = time.time()
     tasks = my_tasks(json.loads(Path(args.tasks_file).read_text()), args.shard, args.shards)
     with tempfile.TemporaryDirectory() as directory:
-        configs = narrowed(tasks, args.workers, directory)
+        configs = (narrowed(tasks, args.workers, directory) if args.dataset == "ARC"
+                   else narrowed(tasks, args.workers, directory, args.dataset))
     print(f"{len(configs)} tasks narrowed in {time.time() - started:.0f} s", flush=True)
     left = None if args.hours is None else max(args.hours - (time.time() - started) / 3600, 0.0)
     train(configs, args.arms, args.steps, 0, 1, args.out, seeds=tuple(args.seeds), workers=args.workers, hours=left)

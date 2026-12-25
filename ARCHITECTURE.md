@@ -227,9 +227,9 @@ graph TD
   scripts -->|17| rl
   rl -->|13| symbolic
   rl -->|11| data
+  scripts -->|10| data
+  tests -->|10| scripts
   scripts -->|9| symbolic
-  tests -->|9| scripts
-  scripts -->|8| data
   orchestration -->|7| rl
   orchestration -->|7| symbolic
   scripts -->|6| subsymbolic
@@ -255,7 +255,7 @@ graph TD
 | `data.configs.env_configs` | 15 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 8 |
+| `data.datasets.splits` | 10 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -309,7 +309,7 @@ graph TD
 | `scripts.module_map` | 0 |
 | `scripts.prompt_oracles` | 0 |
 | `scripts.prompt_variants` | 0 |
-| `scripts.rl_compare` | 2 |
+| `scripts.rl_compare` | 3 |
 | `scripts.rl_evaluation` | 0 |
 | `scripts.rule_probe` | 0 |
 | `scripts.run_prompt_variants` | 0 |

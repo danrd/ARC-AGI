@@ -280,9 +280,14 @@ def narrowed_for_task(task: Any, rl_config: Dict[str, Any],
     timeout bounds the tail.
     """
     from data.configs.env_configs import MAIN_DIRECTIONS
-    from rl.search_hints import (SearchSettings, coordinate_vocabulary,
-                                 feasible_from_branches, output_colours, task_colours,
-                                 with_task_colours)
+    from rl.search_hints import (
+        SearchSettings,
+        coordinate_vocabulary,
+        feasible_from_branches,
+        output_colours,
+        task_colours,
+        with_task_colours,
+    )
 
     agent = getattr(task, "agent", None)
     narrowed = dict(rl_config)
@@ -298,8 +303,7 @@ def narrowed_for_task(task: Any, rl_config: Dict[str, Any],
             # none of them belongs to this vocabulary. The coordinate
             # search reads strokes off each training pair's answer and
             # keeps the colours and strokes its covers used.
-            from rl.coordinate_search import (CoordinateSearchSettings,
-                                              feasible_from_coordinate_search)
+            from rl.coordinate_search import CoordinateSearchSettings, feasible_from_coordinate_search
 
             vocabulary = coordinate_vocabulary(
                 output_colours(*[subtask.train_out for subtask in task.subtasks]))
@@ -353,7 +357,7 @@ def _rl_training_worker(task: Any, rl_config: Optional[Dict[str, Any]] = None
     spawned child imports data.configs.rl_configs afresh, so reading it
     here gets the file's values and not a notebook's changes to them."""
     from data.configs.rl_configs import load_PPO_config
-    from rl.rl_module import RLModule, RlConfig
+    from rl.rl_module import RlConfig, RLModule
 
     if rl_config is None:
         from data.configs.rl_configs import rl_config

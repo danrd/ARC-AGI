@@ -16,13 +16,13 @@ call rather than a choice between the two.
 """
 from __future__ import annotations
 
-import numpy as np
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from itertools import permutations, product
 from math import factorial
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 
 #: What a colour-mix search will spend before it gives up.
 #:
@@ -856,7 +856,7 @@ class MixerSolver:
         return self._segments_from_heuristic(grid, shape, out_shape=out_shape, count=count)
 
     def _segments_from_markup(self, grid, markup) -> List[np.ndarray]:
-        from symbolic.utils import find_upper_left_corner, coords_transform
+        from symbolic.utils import coords_transform, find_upper_left_corner
         shape = grid.shape
         ul = find_upper_left_corner(shape)
         markup_i_coords, _ = coords_transform(markup[0])

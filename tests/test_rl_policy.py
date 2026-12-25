@@ -135,6 +135,7 @@ class TestWhatTheCriticMaySeeAndTheActorMayNot:
     def _space():
         import numpy as np
         from gymnasium import spaces
+
         from symbolic.objects_analysis import OBJECT_DIM
 
         return spaces.Dict({
@@ -161,6 +162,7 @@ class TestWhatTheCriticMaySeeAndTheActorMayNot:
     @staticmethod
     def _observation():
         import torch
+
         from symbolic.objects_analysis import OBJECT_DIM
 
         return {"grid": torch.zeros((2, 5, 5), dtype=torch.int64),

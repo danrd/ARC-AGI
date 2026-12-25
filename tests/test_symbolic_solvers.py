@@ -233,8 +233,7 @@ class TestTheColourMixSearchDeclinesWhatItCannotFinish:
         failure. Asking the module which counts it declines keeps this
         fast whatever the bound is set to.
         """
-        from symbolic.symbolic_module import (_TooManyOrderings,
-                                              affordable_orderings)
+        from symbolic.symbolic_module import _TooManyOrderings, affordable_orderings
 
         declined = next(n for n in range(2, 40) if not affordable_orderings(n))
         segments = _segments(declined)
@@ -296,8 +295,7 @@ class TestTheColourMixSearchDeclinesWhatItCannotFinish:
         the machine is, and two runs of this pipeline on the same seed give
         the same number today. Asked of the refusal itself: it names a
         count, and it fires on a slow machine and a fast one alike."""
-        from symbolic.symbolic_module import (_TooManyOrderings,
-                                              affordable_orderings)
+        from symbolic.symbolic_module import _TooManyOrderings, affordable_orderings
 
         declined = next(n for n in range(2, 40) if not affordable_orderings(n))
         segments = _segments(declined)

@@ -15,6 +15,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import matplotlib
+
 matplotlib.use("Agg")  # headless: no display needed to run these tests
 import matplotlib.pyplot as plt
 import numpy as np

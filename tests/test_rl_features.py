@@ -115,6 +115,7 @@ def test_each_relation_head_is_built_at_the_width_of_the_group_it_names():
 
 def _processor():
     import torch
+
     from rl.features import ObjectSetProcessor
 
     torch.manual_seed(0)
@@ -192,6 +193,7 @@ def _grid_space():
 
 def test_two_extractors_built_from_one_architecture_train_separately():
     import torch
+
     from rl.features import default_grid_arch
 
     shared = default_grid_arch()
@@ -222,8 +224,8 @@ def test_the_default_encoder_keeps_some_notion_of_where():
     global mean returns one value per channel whatever the grid holds, and
     it scored zero on the held-out pair in all six runs it was measured in
     where every spatially-pooled encoder scored above zero somewhere."""
-    from rl.features import default_grid_arch
     from data.configs.rl_configs import lin
+    from rl.features import default_grid_arch
 
     for build in (default_grid_arch, lin):
         arch = build()
@@ -319,8 +321,7 @@ def _relation_space(slots=4):
 
 
 def _extractor_classes():
-    from rl.features import (ARCCombinedExtractor, ARCGNNExtractor,
-                             ARCSeparateExtractor)
+    from rl.features import ARCCombinedExtractor, ARCGNNExtractor, ARCSeparateExtractor
 
     return [ARCCombinedExtractor, ARCGNNExtractor, ARCSeparateExtractor]
 
@@ -343,6 +344,7 @@ def test_every_extractor_encodes_a_colour_as_a_name_not_a_quantity(
     swaps below are the same permutation of channels, and with a single
     channel of colour numbers they are not."""
     import torch
+
     from symbolic.summaries import RELATION_DIM
 
     torch.manual_seed(0)
@@ -662,8 +664,7 @@ class TestVaryingTheObjectBranch:
         EXTERNAL_GROUPS, with a comment saying a consumer wanting to
         generalise across position asks for the internal ones - and nothing
         had ever asked."""
-        from symbolic.objects_analysis import (EXTERNAL_GROUPS, SIZE,
-                                               group_indices)
+        from symbolic.objects_analysis import EXTERNAL_GROUPS, SIZE, group_indices
 
         with_position = self._extractor().extractors["objects_emb"]
         without = self._extractor({"use_position": False}).extractors["objects_emb"]

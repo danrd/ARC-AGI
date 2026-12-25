@@ -9,10 +9,9 @@ on is what each source can show for its answer without the target:
                so an answer that arrives without an error is taken as it is
     RL         the policy closed every training pair (rl_module.RLModule),
                and its held-out grid is put to the second model like the
-               first model's answer. The gate is not a proof: on 945 runs
-               over 51 tasks, 47 of the 201 that passed it closed the held-out
-               pair, and on many tasks none did. A policy fits each pair by
-               its own actions without finding the rule
+               first model's answer. The gate is not a proof (rl_module has
+               the counts): a policy can fit each pair by its own actions
+               without finding the rule
     the model  nothing it says about itself counts. Its answer is read as a
                grid and put to a second model, which is asked whether the
                answer is what the training pairs imply (subsymbolic.answer_check);
@@ -37,7 +36,7 @@ from typing import Any, Callable, Dict, Optional
 
 import numpy as np
 
-from orchestration.graph import (AgentInvConfig, ModuleInvConfig, default_rl_start_fn, solve_task)
+from orchestration.graph import AgentInvConfig, ModuleInvConfig, default_rl_start_fn, solve_task
 from subsymbolic.utils import parse_llm_output
 
 

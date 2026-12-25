@@ -22,12 +22,11 @@ import pytest
 from stable_baselines3.common.callbacks import BaseCallback
 
 from data.configs.rl_configs import load_PPO_config
+from rl import training
 from rl.arc_env import MAX_OBJECTS
 from rl.arc_task import ARCSubtask, ARCTask
-from rl.rl_module import RLModule, RlConfig
-from rl import training
-from rl.training import (create_agent, create_vec_env, train_on_subtasks,
-                         train_on_task)
+from rl.rl_module import RlConfig, RLModule
+from rl.training import create_agent, create_vec_env, train_on_subtasks, train_on_task
 
 SUBMIT_ONLY = {0: "submit"}
 

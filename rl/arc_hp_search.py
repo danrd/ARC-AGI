@@ -49,10 +49,10 @@ no movement at all, never one that is merely behind.
 """
 from __future__ import annotations
 
+from typing import Callable
+
 import numpy as np
 import torch.nn as nn
-
-from typing import Callable
 
 from data.configs.rl_configs import load_PPO_config, rl_config
 from rl.optimization import OptunaPruningCallback

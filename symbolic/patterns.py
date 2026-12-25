@@ -1,11 +1,14 @@
-import numpy as np
+"""Lines, rectangles and other shapes as cell coordinates, and the connected components of a grid."""
 import functools
-from typing import List, Tuple
-from copy import copy
-from symbolic.utils import find_upper_left_corner, multiplicate_shapes
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
-from collections import deque, defaultdict
-from symbolic.utils import coords_transform
+from copy import copy
+from typing import List, Tuple
+
+import numpy as np
+
+from symbolic.utils import coords_transform, find_upper_left_corner, multiplicate_shapes
+
 
 def left_lines(grid_size:tuple, pos:tuple)->List[List[tuple]]:
     """Auxiliary function for left lines of diagonals creations."""

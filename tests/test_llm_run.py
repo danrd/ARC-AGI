@@ -11,19 +11,17 @@ either of them, not patching a module-level attribute.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-import re
-
 import pytest
 
 from subsymbolic.arc_evaluators import arc_grid_evaluator, arc_result_plotter
 from subsymbolic.llm_run import EvalResult, WandbLogConfig, run_llm_over_tasks
-
 
 # -- FakeWandb: no network, artifacts persisted to a local tmp dir -----------
 

@@ -119,6 +119,7 @@ def objects(task, per_grid: int = 12) -> str:
     """The connected pieces of one colour in every grid, apart from its background: colour, size, rows and columns it
     spans (numbered from 1, as in the answer)."""
     from scipy import ndimage
+
     from symbolic.utils import resolve_background
 
     lines = []
@@ -275,7 +276,7 @@ def run_menu(module, task, tools: List[InfoTool], max_requests: int = 3) -> Dict
 
 
 def main():
-    from orchestration.llm_only import (TASKS_FILE, grade, llm_only_params, shuffled_tasks, task_difficulties)
+    from orchestration.llm_only import TASKS_FILE, grade, llm_only_params, shuffled_tasks, task_difficulties
     from orchestration.run import load_task
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

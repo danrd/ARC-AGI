@@ -74,10 +74,13 @@ class RLModule:
         # known without the answer. The held-out accuracy in train_metrics is
         # measured against the target, which exists only when an experiment
         # scores itself, so a gate on it would open in the benchmark and
-        # nowhere else. The gate is not certainty: over 945 comparison runs,
-        # 47 of the 201 that closed every training pair also closed the
-        # held-out pair (0.23), and on most tasks none did - a policy fits
-        # each pair with its own actions without finding the rule. So the
+        # nowhere else. The gate is not certainty: a policy can fit each pair
+        # with its own actions without finding the rule. Over the first 945
+        # comparison runs 47 of the 201 that closed every training pair also
+        # closed the held-out pair (0.23); over all the training-split runs
+        # since it is 0.68, but most of those are on a panel of tasks chosen
+        # because something had solved them; and on the evaluation split it
+        # was 4 of 7. So the
         # orchestration offers this grid to a second model before taking it
         # (orchestration.hierarchy).
         solved = bool(accs) and all(acc == 1.0 for acc in accs.values())

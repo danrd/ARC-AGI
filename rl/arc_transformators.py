@@ -1,10 +1,13 @@
-import numpy as np
+"""The transforms themselves: what each action does to a grid and to the one or two objects it names."""
+from collections import deque
 from copy import copy
 from typing import Dict, List, Tuple
-from collections import deque
+
+import numpy as np
+
+from data.configs.env_configs import COLORS_MAPPING
 from symbolic.objects_analysis import GridObject
 from symbolic.patterns import find_connected_components_with_color
-from data.configs.env_configs import COLORS_MAPPING
 
 
 def get_rotations(coords: List[tuple]) -> List[List[tuple]]:

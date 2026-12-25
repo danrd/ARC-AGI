@@ -36,11 +36,22 @@ import numpy as np
 from orchestration.blocks import install_blocks
 from orchestration.configs import OrchestrationOptions
 from orchestration.feedback import memoize_verdicts, with_feedback
-from orchestration.graph import (AgentInvConfig, ModuleInvConfig, default_coordinator_fn, default_rl_start_fn,
-                                 make_module_dispatch_fn, solve_task)
+from orchestration.graph import (
+    AgentInvConfig,
+    ModuleInvConfig,
+    default_coordinator_fn,
+    default_rl_start_fn,
+    make_module_dispatch_fn,
+    solve_task,
+)
 from orchestration.hierarchy import hierarchical_decision_fn
-from orchestration.llm_orchestrator import (COORDINATOR_BLOCKS, decision_config, delegating_coordinator_fn,
-                                            llm_coordinator_fn, llm_decision_fn)
+from orchestration.llm_orchestrator import (
+    COORDINATOR_BLOCKS,
+    decision_config,
+    delegating_coordinator_fn,
+    llm_coordinator_fn,
+    llm_decision_fn,
+)
 from orchestration.refine import RefiningModule
 from orchestration.tools import ToolUsingModule, default_tools, without_grammar
 from orchestration.trace import Tracer, traced
@@ -85,9 +96,8 @@ def rank_roster(task, module, registry, context: Optional[Dict[str, Any]] = None
     """(registry with the analyst's agents first, the shortlist). The analyst is a call to `module`; a reply
     it cannot read leaves the registry in its own order."""
     from data.configs.agents_config import ROLE_INSTRUCTIONS
-    from subsymbolic.analyst import ANALYST_BLOCKS, AgentShortlist, rank_agents
-
     from orchestration.roster import order_by_analyst
+    from subsymbolic.analyst import ANALYST_BLOCKS, AgentShortlist, rank_agents
 
     analyst = make_decider(module, ANALYST_BLOCKS, resolvers=["examples", "summary"], filters=["grid"])
     try:

@@ -16,8 +16,13 @@ import numpy as np
 
 from data.configs.env_configs import COLORS_MAPPING
 from rl.arc_transformators import (
-    color_copy, color_swap, dense_outer_contour, shape_copy, shape_swap,
-    symmetric_restoration, symmetry_reflection,
+    color_copy,
+    color_swap,
+    dense_outer_contour,
+    shape_copy,
+    shape_swap,
+    symmetric_restoration,
+    symmetry_reflection,
 )
 from rl.arc_world import World
 from symbolic.objects_analysis import GridObject
@@ -333,9 +338,12 @@ class TestDirectedGravity:
         assert new_grid[3, 3] == 6 and new_grid.sum() == 6
 
     def test_the_world_dispatches_it_by_name(self):
+        from data.configs.env_configs import (
+            COLOR_DEPENDENT_ACTIONS,
+            DIRECTION_DEPENDENT_ACTIONS,
+            DOUBLE_COLOR_DEPENDENT_ACTIONS,
+        )
         from rl.utils import define_feasible_actions
-        from data.configs.env_configs import (COLOR_DEPENDENT_ACTIONS, DIRECTION_DEPENDENT_ACTIONS,
-                                              DOUBLE_COLOR_DEPENDENT_ACTIONS)
         names = define_feasible_actions(["directed_gravity"], ["red"], ["N", "W"],
                                         COLOR_DEPENDENT_ACTIONS, DOUBLE_COLOR_DEPENDENT_ACTIONS,
                                         DIRECTION_DEPENDENT_ACTIONS)

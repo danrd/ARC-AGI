@@ -65,6 +65,7 @@ def gate(records, llm_solved, asked, costs=COSTS):
 def llm_solutions(path=LLM_RUN):
     """({(split, task)} the LLM solved, {(split, task)} it was asked) from its saved replies."""
     import numpy as np
+
     from orchestration.llm_only import read_grid
 
     answers = {split: json.loads((REPO_ROOT / "data" / "datasets" / "ARC" / f"{split}_solutions.json").read_text())

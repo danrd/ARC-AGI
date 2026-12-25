@@ -1,14 +1,49 @@
+"""World: one action applied to a grid, by reading its name and calling the transform in rl.arc_transformators."""
+from typing import Dict, List, Tuple
+
 import numpy as np
-from typing import List, Tuple, Dict
-from symbolic.objects_analysis import GridObject
+
 from data.configs.env_configs import COLORS_MAPPING
 from rl.arc_transformators import (
-symmetry_transformation, upscale, get_outer_contour, inverse_obj_color, edge_gravity, emission, emission_with_collision, color_inner_holes, color_outer_holes,
-shift_object, directed_gravity, part_recolor, color_inner_part, gravity, x_alignment, y_alignment, contour_connection, find_shortest_distance, find_shortest_path, filter_paths,
-find_path_through_background, perform_merge, objects_swap, center_merge, color_merge,
-symmetry_reflection, symmetric_restoration, color_swap, shape_swap, color_copy, shape_copy, dense_outer_contour,
-fill_rectangle, draw_line, fill_triangle
+    center_merge,
+    color_copy,
+    color_inner_holes,
+    color_inner_part,
+    color_merge,
+    color_outer_holes,
+    color_swap,
+    contour_connection,
+    dense_outer_contour,
+    directed_gravity,
+    draw_line,
+    edge_gravity,
+    emission,
+    emission_with_collision,
+    fill_rectangle,
+    fill_triangle,
+    filter_paths,
+    find_path_through_background,
+    find_shortest_distance,
+    find_shortest_path,
+    get_outer_contour,
+    gravity,
+    inverse_obj_color,
+    objects_swap,
+    part_recolor,
+    perform_merge,
+    shape_copy,
+    shape_swap,
+    shift_object,
+    symmetric_restoration,
+    symmetry_reflection,
+    symmetry_transformation,
+    upscale,
+    x_alignment,
+    y_alignment,
 )
+from symbolic.objects_analysis import GridObject
+
+
 class World:
     def __init__(self, objects, actions_dict, font_color=0, ):
         self.objects = []

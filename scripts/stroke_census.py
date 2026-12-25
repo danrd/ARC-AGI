@@ -50,8 +50,9 @@ def object_residual(pair, pairs, timeout=60):
     found nothing - the way search_census finds it."""
     from dataclasses import replace
 
-    import rl.search_hints as hints
     from search_census import best_partial, final_grid
+
+    import rl.search_hints as hints
 
     settings = hints.SearchSettings(timeout=timeout)
     settings = replace(settings, colours=tuple(hints.output_colours(*[p[2] for p in pairs])),

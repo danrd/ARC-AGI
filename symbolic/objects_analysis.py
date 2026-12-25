@@ -1,9 +1,12 @@
-import numpy as np
-from typing import List, Optional
+"""GridObject: a connected piece of a grid with its shape, colours, holes and symmetry, and when two have one shape."""
 from collections import defaultdict
-from symbolic.utils import find_upper_left_corner, coords_transform
-from symbolic.patterns import find_connected_components_with_color
 from itertools import product
+from typing import List, Optional
+
+import numpy as np
+
+from symbolic.patterns import find_connected_components_with_color
+from symbolic.utils import coords_transform, find_upper_left_corner
 
 colors_mapping = {
     0: 'black', 1: 'blue', 2: 'red', 3: 'green', 4: 'yellow',
@@ -865,10 +868,6 @@ class GridObject():
         corners = self._count_corners()
         if corners != 4:
             return False
-
-        # Should have significant hole area
-        sufficient_holes = (self.inner_holes_share > 0.1 and
-                           len(self.inner_holes) >= 1)
 
         return len(self.contour) + 1 >= len(self.coords)
 

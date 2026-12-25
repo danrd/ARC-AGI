@@ -1,14 +1,20 @@
+"""The actor-critic policy: pointer heads over objects, rows and columns, and the distributions that draw an action's
+parts one after another.
+"""
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+
 import torch
 import torch.nn as nn
-from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
-from stable_baselines3.common.distributions import Distribution, MultiCategoricalDistribution
-from torch.distributions import Categorical
-from stable_baselines3.common.policies import ActorCriticPolicy
 from gymnasium import spaces
-from rl.action_structure import (DIRECTION_STEPS, N_COLOURS, N_DIRECTIONS, ActionStructure, StrokeStructure)
+from stable_baselines3.common.distributions import Distribution, MultiCategoricalDistribution
+from stable_baselines3.common.policies import ActorCriticPolicy
+from torch.distributions import Categorical
+
 from data.configs.env_configs import ALL_DIRECTIONS
+from rl.action_structure import DIRECTION_STEPS, N_COLOURS, N_DIRECTIONS, ActionStructure, StrokeStructure
 from rl.features import ARCCombinedExtractor, ARCGNNExtractor, ARCSeparateExtractor
 from symbolic.objects_analysis import OBJECT_SCHEMA
+
 
 class PointerHead(nn.Module):
     """Logits over object slots, each scored from that slot's own row.

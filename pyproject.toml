@@ -22,7 +22,10 @@ dependencies = [
 rl = [
     "gymnasium==1.3.0",
     "stable-baselines3==2.9.0",
-    "torch",
+    # 2.16 dropped torch.jit.script, which torch_geometric calls on import.
+    # A bound and not a pin: the Kaggle notebooks install from this list,
+    # and a pin would replace the torch their GPU image comes with.
+    "torch<2.16",
     "optuna==4.9.0",
     "torch_geometric",
 ]
@@ -70,6 +73,8 @@ markers = [
 
 [tool.ruff]
 target-version = "py312"
+# Only where the import order wraps: E501 is off, see below.
+line-length = 120
 
 [tool.ruff.lint]
 # Pyflakes (undefined names, unused imports/variables/functions) plus a few
@@ -78,7 +83,27 @@ target-version = "py312"
 # of the repo predates any whitespace/line-length convention, and enabling
 # those now (particularly E226/E231 in preview mode) drowns real findings
 # in ~1650 pre-existing style-only hits.
-select = ["E4", "E7", "E9", "F", "W"]
+# I is import order: standard library, third party, this repository.
+select = ["E4", "E7", "E9", "F", "I", "W"]
+
+[tool.ruff.lint.isort]
+split-on-trailing-comma = false
+known-first-party = ["data", "orchestration", "rl", "scripts", "subsymbolic",
+                     "symbolic", "tests", "utils"]
+# datasets is the library, not data/datasets.
+known-third-party = ["datasets"]
+
+[tool.ruff.lint.per-file-ignores]
+# Copied from danrd/toolkit by scripts/sync_llm_kit.py, which overwrites them:
+# the order of their imports is toolkit's to change.
+"subsymbolic/llm_setup.py" = ["I"]
+"subsymbolic/llm_runtime.py" = ["I"]
+"subsymbolic/prompt_builder.py" = ["I"]
+"subsymbolic/llm_run.py" = ["I"]
+"subsymbolic/logging.py" = ["I"]
+"orchestration/trace.py" = ["I"]
+"orchestration/blocks.py" = ["I"]
+"orchestration/refine_core.py" = ["I"]
 
 [tool.importlinter]
 # The layering ARCHITECTURE.md claims, made falsifiable. A diagram is a
@@ -95,7 +120,8 @@ type = "layers"
 # leaves everything reads, datasets is a loader that legitimately needs the
 # analysis layer.
 layers = [
-    "scripts | orchestration",
+    "scripts",
+    "orchestration",
     "rl | subsymbolic",
     "utils.plotting",
     "data.datasets",

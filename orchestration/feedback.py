@@ -21,7 +21,10 @@ import numpy as np
 
 from orchestration.hierarchy import _read_grid
 from orchestration.refine_core import Attempt as CoreAttempt
-from orchestration.refine_core import best_attempt, render_history  # noqa: F401 - re-exported, the names the rest of arc-agi uses
+from orchestration.refine_core import (  # noqa: F401 - re-exported, the names the rest of arc-agi uses
+    best_attempt,
+    render_history,
+)
 from orchestration.refine_core import memoize_verdicts as _memoize
 from subsymbolic.utils import parse_llm_output
 from symbolic.invariants import STRONG, Invariants, Violation, check, learn

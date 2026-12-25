@@ -3,10 +3,9 @@ from data.configs.agents_config import AGENTS_REGISTRY
 from orchestration.assemble import assemble
 from orchestration.configs import AgentRunConfig, OrchestrationOptions, SystemRunConfig
 from orchestration.graph import AgentInvConfig, ModuleInvConfig, solve_task
-from orchestration.trace import Tracer
 from orchestration.roster import agent_factory, order_by_analyst, without_module
+from orchestration.trace import Tracer
 from subsymbolic.analyst import AgentShortlist
-
 from tests.test_orchestration_assemble import GOOD, WRONG_SHAPE, judge, make_task, module
 
 

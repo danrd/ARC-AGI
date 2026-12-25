@@ -29,8 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from data.configs.env_configs import (ALL_DIRECTIONS, COLORS_MAPPING,
-                                      TWO_OBJECTS_ACTION_TYPES)
+from data.configs.env_configs import ALL_DIRECTIONS, COLORS_MAPPING, TWO_OBJECTS_ACTION_TYPES
 
 #: Index meaning "this part is absent" - a type without a colour, or with
 #: one colour where others have two, or without a direction.

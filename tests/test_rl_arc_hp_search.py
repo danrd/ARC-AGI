@@ -14,15 +14,14 @@ tests arc_ppo_objective's own wiring/scoring logic in isolation.
 """
 from __future__ import annotations
 
+import os
 import warnings
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import optuna
 import pytest
-
-import os
-from pathlib import Path
-from types import SimpleNamespace
 
 from rl.arc_hp_search import ACTIVATIONS, NET_ARCHS, sample_ppo_hyperparameters
 

@@ -1,11 +1,16 @@
-import matplotlib.pyplot as plt
+"""What watches a training run: periodic evaluation, the step at which submit is unlocked, and the logger."""
 from collections import defaultdict
-from typing import List,Tuple, Union
+from typing import List, Tuple, Union
+
+import matplotlib.pyplot as plt
 from stable_baselines3.common.callbacks import BaseCallback, EvalCallback
+from stable_baselines3.common.logger import KVWriter, Logger, make_output_format
 from stable_baselines3.common.vec_env import sync_envs_normalization
-from stable_baselines3.common.logger import Logger, KVWriter, make_output_format
+
 from rl.evaluation import evaluate_ARC_policy
 from rl.plotting import describe_trace, display_figure, plot_overview
+
+
 class MonitorCallback(EvalCallback):
     def __init__(
             self,

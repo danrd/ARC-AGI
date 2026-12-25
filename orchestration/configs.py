@@ -13,16 +13,16 @@ the whole system from.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
 
 import yaml
 from pydantic import Field, model_validator
-from typing import Any, Dict, Optional
 
 from rl.rl_module import RlConfig
 from subsymbolic.llm_run import WandbLogConfig
+from subsymbolic.llm_runtime import GenerationConfig
 from subsymbolic.llm_setup import BaseConfig, LlmConfig
 from subsymbolic.local_config import LocalModelConfig, gpu_notebook_params
-from subsymbolic.llm_runtime import GenerationConfig
 from subsymbolic.prompt_builder import PromptingConfig
 
 

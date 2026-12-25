@@ -1,8 +1,11 @@
+from typing import List, Union
+
 import numpy as np
-from utils.utils import load_json
+
+from rl.arc_task import ARCSubtask, ARCTask
 from symbolic.utils import augment_grid
-from typing import Union, List
-from rl.arc_task import ARCTask, ARCSubtask
+from utils.utils import load_json
+
 
 class ARCDataset:
     def __init__(self, additional_datasets:bool=False, augmentation:bool=False,

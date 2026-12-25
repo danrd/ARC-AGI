@@ -1,6 +1,8 @@
+"""The settings an RL run starts from, each with the measurement it was chosen by where there is one."""
 import torch.nn as nn
-from rl.utils import linear_schedule
+
 from rl.policy import ARCCustomActorCriticPolicy
+from rl.utils import linear_schedule
 
 rl_config = {
     'model_type': 'PPO',

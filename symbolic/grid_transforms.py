@@ -10,10 +10,7 @@ from typing import Callable, Dict, Optional
 import numpy as np
 from scipy import ndimage
 
-
-def background(grid: np.ndarray) -> int:
-    """The colour that covers most of the grid."""
-    return int(np.bincount(grid.ravel()).argmax())
+from symbolic.cell_features import background
 
 
 def box(mask: np.ndarray) -> Optional[tuple]:

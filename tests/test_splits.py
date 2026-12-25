@@ -4,7 +4,8 @@ import pytest
 from data.datasets.splits import DATASETS, load_split, split_paths
 from orchestration.run import load_task as run_load_task
 from scripts.rl_compare import load_task as rl_load_task
-from scripts.symbolic_coverage import load_task as cov_load_task, load_task_ids
+from scripts.symbolic_coverage import load_task as cov_load_task
+from scripts.symbolic_coverage import load_task_ids
 
 
 def test_split_paths_point_to_existing_arc1_and_arc2_files():

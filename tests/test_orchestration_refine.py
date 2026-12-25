@@ -3,8 +3,16 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from orchestration.feedback import (NOT_ACCEPTED, UNREADABLE, Attempt, best_attempt, memoize_verdicts,
-                                    render_history, review, with_feedback)
+from orchestration.feedback import (
+    NOT_ACCEPTED,
+    UNREADABLE,
+    Attempt,
+    best_attempt,
+    memoize_verdicts,
+    render_history,
+    review,
+    with_feedback,
+)
 from orchestration.graph import ModuleInvConfig
 from orchestration.refine import RefiningModule, loop
 from rl.arc_task import ARCSubtask, ARCTask

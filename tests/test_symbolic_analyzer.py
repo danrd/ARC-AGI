@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from rl.arc_task import ARCSubtask
-from symbolic.analyzer import SubtaskAnalysis, TransformationPattern, TaskAnalysis
+from symbolic.analyzer import SubtaskAnalysis, TaskAnalysis, TransformationPattern
 
 
 def _subtask(label, inp, out):

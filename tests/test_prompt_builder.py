@@ -16,8 +16,7 @@ import inspect
 import pytest
 from jinja2.exceptions import TemplateAssertionError, UndefinedError
 
-from subsymbolic.prompt_builder import (OMIT, BlockSpec, PromptBuilder,
-                                        PromptingConfig)
+from subsymbolic.prompt_builder import OMIT, BlockSpec, PromptBuilder, PromptingConfig
 
 
 class _FakeTokenizer:

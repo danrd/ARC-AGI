@@ -1,3 +1,4 @@
+"""The action vocabulary: action types, colours and directions, and which agent uses which types."""
 #: Declared, dispatched, and doing nothing: World.apply_transform returns the
 #: grid untouched for each of these (verified over 43 applications apiece on
 #: real tasks). They are kept in ACTION_TYPES so the dispatch-coverage tests

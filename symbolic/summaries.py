@@ -1,16 +1,29 @@
+"""GridSummary: a grid's objects, how they are related, and the relation features the RL layer reads."""
 import typing
-from typing import Dict, List, Tuple, Any, Optional
-import numpy as np
+from collections import Counter, defaultdict, deque
 from copy import copy
-from collections import defaultdict, deque, Counter
-from functools import partial
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import product
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
 from scipy import stats as st
+
 from rl.arc_task import ARCSubtask
 from symbolic.objects_analysis import GridObject, matching_transforms
-from symbolic.utils import find_upper_left_corner, coords_transform, count_unique_cells, dict_to_list, check_subset_condition
-from symbolic.patterns import generate_patterns, find_connected_components_with_color, find_connected_components_excluding_colors
+from symbolic.patterns import (
+    find_connected_components_excluding_colors,
+    find_connected_components_with_color,
+    generate_patterns,
+)
+from symbolic.utils import (
+    check_subset_condition,
+    coords_transform,
+    count_unique_cells,
+    dict_to_list,
+    find_upper_left_corner,
+)
 
 colors_mapping = {
     0: 'black', 1: 'blue', 2: 'red', 3: 'green', 4: 'yellow',

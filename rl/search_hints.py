@@ -33,13 +33,19 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 import rl.mcts as mcts
-from data.configs.env_configs import (ACTION_TYPES, AGENT2ACTIONS, ALL_DIRECTIONS,
-                                      COLOR_DEPENDENT_ACTIONS, COLORS_MAPPING,
-                                      COORDINATE_ACTIONS,
-                                      DIRECTION_DEPENDENT_ACTIONS,
-                                      DOUBLE_COLOR_DEPENDENT_ACTIONS,
-                                      MAIN_DIRECTIONS, TRANSFORM_DESCRIPTIONS,
-                                      UNIMPLEMENTED_ACTIONS)
+from data.configs.env_configs import (
+    ACTION_TYPES,
+    AGENT2ACTIONS,
+    ALL_DIRECTIONS,
+    COLOR_DEPENDENT_ACTIONS,
+    COLORS_MAPPING,
+    COORDINATE_ACTIONS,
+    DIRECTION_DEPENDENT_ACTIONS,
+    DOUBLE_COLOR_DEPENDENT_ACTIONS,
+    MAIN_DIRECTIONS,
+    TRANSFORM_DESCRIPTIONS,
+    UNIMPLEMENTED_ACTIONS,
+)
 from rl.arc_env import ARCGridWorld
 from rl.arc_task import ARCSubtask
 from rl.utils import define_feasible_actions

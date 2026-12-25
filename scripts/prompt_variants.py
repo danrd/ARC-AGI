@@ -60,6 +60,7 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from prompt_oracles import ORACLES  # noqa: E402
+
 from rl.arc_task import ARCSubtask, ARCTask  # noqa: E402
 from subsymbolic.arc_grid_formatting import format_grid  # noqa: E402
 from subsymbolic.prompt_builder import ApproxTokenizer, PromptBuilder, PromptingConfig  # noqa: E402

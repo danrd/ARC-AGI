@@ -1,17 +1,20 @@
-import gymnasium as gym
+"""Training PPO on a task's pairs and scoring the policy on the pair it was not trained on."""
 import functools
-from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor
+
+import gymnasium as gym
 from stable_baselines3 import PPO
-from rl.arc_env import ARCGridWorld, MAX_OBJECTS
-from rl.evaluation import evaluate_ARC_policy
 from stable_baselines3.common.callbacks import CallbackList
-from rl.callbacks import MonitorCallback, ARCLogger, SubmitUnlock
-from rl.mcts import rollout_preparation, extract_promising_actions
-from rl.utils import calculate_eval_freq
-from utils.utils import seed_everything
-from utils.plotting import plot_grid
-from rl.plotting import describe_trace, display_figure, plot_evaluation, showing_figures
+from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor
+
 from data.configs.rl_configs import load_PPO_config
+from rl.arc_env import MAX_OBJECTS, ARCGridWorld
+from rl.callbacks import ARCLogger, MonitorCallback, SubmitUnlock
+from rl.evaluation import evaluate_ARC_policy
+from rl.mcts import extract_promising_actions, rollout_preparation
+from rl.plotting import describe_trace, display_figure, plot_evaluation, showing_figures
+from rl.utils import calculate_eval_freq
+from utils.plotting import plot_grid
+from utils.utils import seed_everything
 
 #: Observations that are the answer. The critic may read them - it only
 #: runs during training, to turn returns into advantages - and the actor may

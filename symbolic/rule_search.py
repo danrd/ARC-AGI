@@ -240,7 +240,9 @@ def label_candidates(x, names, colours, targets):
 
 
 def label_cost(label):
-    """A role is no dearer than a colour; it is what carries over to a test whose colours are new."""
+    """Nothing, for a colour ("abs:") and for a role ("src:") alike, so a tie between them goes to the first label in
+    alphabetical order - the colour. Preferring the role, which is what carries over to a test whose colours are new,
+    changed no answer on the 47 training tasks it was tried on."""
     return 0.0
 
 

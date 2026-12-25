@@ -489,7 +489,8 @@ class TestSelectingTasks:
 
 def tiny_task():
     import numpy as np
-    from rl.arc_task import ARCTask, ARCSubtask
+
+    from rl.arc_task import ARCSubtask, ARCTask
     grid = np.array([[0, 2], [2, 0]])
     return ARCTask(label="a", subtasks=[ARCSubtask("a_0", grid, grid * 0)], test_inp=np.array([[0, 7]]),
                    test_out=np.array([[0, 7]]))

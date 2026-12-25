@@ -2,8 +2,15 @@
 and the grammar that has to be off for the request to be sayable."""
 from types import SimpleNamespace
 
-from orchestration.tools import (InfoTool, ToolUsingModule, default_tools, parse_request, tools_description,
-                                 with_tool_blocks, without_grammar)
+from orchestration.tools import (
+    InfoTool,
+    ToolUsingModule,
+    default_tools,
+    parse_request,
+    tools_description,
+    with_tool_blocks,
+    without_grammar,
+)
 from orchestration.trace import Tracer
 from subsymbolic.prompt_builder import PromptBuilder, PromptingConfig
 from subsymbolic.registry import FILTER_REGISTRY, RESOLVER_REGISTRY

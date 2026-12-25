@@ -30,6 +30,7 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from symbolic.cell_features import FEATURE_SETS, table  # noqa: E402 - after the path is set
+
 DATA = REPO_ROOT / "data" / "datasets" / "ARC"
 COORDINATE_TASKS = ("0ca9ddb6", "11852cab", "1bfc4729", "29623171", "29c11459", "2bcee788", "363442ee", "39e1d7f9",
                     "3eda0437", "4612dd53", "496994bd", "72322fa7", "73251a56", "7b6016b9", "7df24a62", "82819916",

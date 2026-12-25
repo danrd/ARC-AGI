@@ -1,13 +1,16 @@
-import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
-from matplotlib import colors
-import numpy as np
-from copy import deepcopy
+"""Drawing grids and tasks in ARC's colours."""
 import os
-import pandas as pd
+from copy import deepcopy
 from typing import List, Union
+
+import matplotlib.patches as mpatches
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib import colors
+
 from data.datasets.ARC.arc_dataset import ARCDataset
-from symbolic.utils import coords_transform, grid_formatting, crop_pad
+from symbolic.utils import coords_transform, crop_pad, grid_formatting
 
 # The official ARC-AGI palette (background + 9 colors) plus a white
 # "padding" marker at index 10 - shared by every grid-plotting function

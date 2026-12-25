@@ -19,18 +19,18 @@ import pytest
 
 from rl.arc_task import ARCSubtask
 
-from symbolic.summaries import RELATION_DIM, GridSummary, RelationAnalyzer, SubtaskSummary
 # summaries.py carried a byte-identical second copy of this, which nothing in
 # production used - the RL transformators call this one.
 from rl.arc_transformators import get_rotations
 from symbolic.objects_analysis import GridObject
 from symbolic.patterns import (
+    find_connected_components_excluding_colors,
+    find_connected_components_with_color,
     generate_patterns,
     lines_coords,
     rectangles_coords,
-    find_connected_components_excluding_colors,
-    find_connected_components_with_color,
 )
+from symbolic.summaries import RELATION_DIM, GridSummary, RelationAnalyzer, SubtaskSummary
 
 from .resource_utils import resource_budget
 
@@ -1592,6 +1592,7 @@ class TestTheSummaryAfterAStepIsLazy:
     @staticmethod
     def _summary():
         import numpy as np
+
         from symbolic.summaries import GridSummary
         grid = np.zeros((5, 5), dtype=int)
         grid[1, 1] = 2

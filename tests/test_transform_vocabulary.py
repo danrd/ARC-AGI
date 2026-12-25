@@ -37,11 +37,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from data.configs.env_configs import (ACTION_TYPES, AGENT2ACTIONS,
-                                      COLOR_DEPENDENT_ACTIONS,
-                                      DIRECTION_DEPENDENT_ACTIONS,
-                                      DOUBLE_COLOR_DEPENDENT_ACTIONS,
-                                      TWO_OBJECTS_ACTION_TYPES)
+from data.configs.env_configs import (
+    ACTION_TYPES,
+    AGENT2ACTIONS,
+    COLOR_DEPENDENT_ACTIONS,
+    DIRECTION_DEPENDENT_ACTIONS,
+    DOUBLE_COLOR_DEPENDENT_ACTIONS,
+    TWO_OBJECTS_ACTION_TYPES,
+)
 from rl.arc_env import ARCGridWorld
 from rl.arc_task import ARCSubtask
 from rl.utils import define_feasible_actions

@@ -7,8 +7,16 @@ from typing import Any, Dict
 
 import pytest
 
-from subsymbolic.llm_runtime import (AllModelsFailedError, CometApiRunner, GenerationConfig, HostedRunner, OpenRouterRunner,
-                                     ServerRunner, build_hosted_runner, build_openrouter_runner)
+from subsymbolic.llm_runtime import (
+    AllModelsFailedError,
+    CometApiRunner,
+    GenerationConfig,
+    HostedRunner,
+    OpenRouterRunner,
+    ServerRunner,
+    build_hosted_runner,
+    build_openrouter_runner,
+)
 
 
 def test_to_chat_completions_omits_extra_body_by_default():

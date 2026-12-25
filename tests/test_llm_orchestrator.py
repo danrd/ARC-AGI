@@ -7,9 +7,18 @@ import pytest
 from orchestration.configs import AgentRunConfig
 from orchestration.graph import AgentInvConfig, InteractionRecord, ModuleInvConfig
 from orchestration.hierarchy import hierarchical_decision_fn
-from orchestration.llm_orchestrator import (COORDINATOR_BLOCKS, Choice, decision_config, delegating_coordinator_fn,
-                                            describe_evidence, describe_modules, llm_coordinator_fn, llm_decision_fn,
-                                            open_actions, parse_choice)
+from orchestration.llm_orchestrator import (
+    COORDINATOR_BLOCKS,
+    Choice,
+    decision_config,
+    delegating_coordinator_fn,
+    describe_evidence,
+    describe_modules,
+    llm_coordinator_fn,
+    llm_decision_fn,
+    open_actions,
+    parse_choice,
+)
 from orchestration.trace import Tracer
 from rl.arc_task import ARCSubtask, ARCTask
 from subsymbolic.prompt_builder import PromptBuilder, PromptingConfig

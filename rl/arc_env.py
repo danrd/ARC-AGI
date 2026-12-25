@@ -1,13 +1,16 @@
-import numpy as np
-import gymnasium
-from gymnasium import spaces
+"""ARCGridWorld: one training pair as a Gymnasium environment - the grid, the actions on it, the observation, the reward."""
 from copy import copy, deepcopy
-from rl.utils import repad
+
+import gymnasium
+import numpy as np
+from gymnasium import spaces
+
 from rl.arc_world import World
-from symbolic.utils import pad_grid
-from symbolic.objects_analysis import OBJECT_DIM
-from symbolic.summaries import GridSummary, RELATION_DIM
+from rl.utils import repad
 from symbolic import cell_features
+from symbolic.objects_analysis import OBJECT_DIM
+from symbolic.summaries import RELATION_DIM, GridSummary
+from symbolic.utils import pad_grid
 
 #: Embeddings are real-valued, unlike every other part of the observation
 #: (grids and the action space are integer). Casting them to the grid's dtype

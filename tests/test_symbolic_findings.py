@@ -14,14 +14,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from symbolic.findings import (
-    Evidence,
-    Finding,
-    TaskFindings,
-    build_task_findings,
-    render_findings,
-    render_hypothesis,
-)
+from symbolic.findings import Evidence, Finding, TaskFindings, build_task_findings, render_findings, render_hypothesis
 
 
 def _finding(subject, statement, indices, total, confidence=0.9, **params):

@@ -314,7 +314,7 @@ requires-dist = [
     { name = "sentencepiece", marker = "extra == 'hf'" },
     { name = "stable-baselines3", marker = "extra == 'rl'", specifier = "==2.9.0" },
     { name = "torch", marker = "extra == 'hf'" },
-    { name = "torch", marker = "extra == 'rl'" },
+    { name = "torch", marker = "extra == 'rl'", specifier = "<2.16" },
     { name = "torch-geometric", marker = "extra == 'rl'" },
     { name = "tqdm", specifier = "==4.69.0" },
     { name = "transformers", marker = "extra == 'hf'", specifier = "==5.14.1" },

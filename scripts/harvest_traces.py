@@ -66,14 +66,25 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from data.configs.env_configs import (AGENT2ACTIONS,  # noqa: E402
-                                      COLOR_DEPENDENT_ACTIONS,
-                                      DIRECTION_DEPENDENT_ACTIONS,
-                                      DOUBLE_COLOR_DEPENDENT_ACTIONS)
+from data.configs.env_configs import (  # noqa: E402
+    AGENT2ACTIONS,
+    COLOR_DEPENDENT_ACTIONS,
+    DIRECTION_DEPENDENT_ACTIONS,
+    DOUBLE_COLOR_DEPENDENT_ACTIONS,
+)
+from rl.search_hints import (  # noqa: E402,F401
+    build_vocabulary,
+    describe_object,
+    distinct,
+    make_env,
+    minimise,
+    names_for,
+    reached,
+    readable,
+    render_steps,
+    replays,
+)
 from rl.utils import define_feasible_actions  # noqa: E402
-from rl.search_hints import (build_vocabulary, describe_object,  # noqa: E402,F401
-                             distinct, make_env, minimise, names_for, readable,
-                             reached, render_steps, replays)
 from scripts.compare_reward_approaches import build_actions, load_tasks  # noqa: E402
 
 

@@ -8,10 +8,10 @@ background section is measured rather than assumed, and carries its
 measurements in its docstrings.
 """
 import copy
-from typing import List, Union
-import numpy as np
 from collections import Counter
+from typing import List, Union
 
+import numpy as np
 
 # ---------------------------------------------------------------------------
 # Grid and shape helpers

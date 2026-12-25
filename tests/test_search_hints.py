@@ -133,9 +133,7 @@ class TestDescribingWhatAnActionDoes:
         """A missing one falls back to the function name, which is the
         thing this replaced - so the table has to cover the vocabulary, and
         an action added later has to be described before it ships."""
-        from data.configs.env_configs import (ACTION_TYPES, AGENT2ACTIONS,
-                                              TRANSFORM_DESCRIPTIONS,
-                                              UNIMPLEMENTED_ACTIONS)
+        from data.configs.env_configs import ACTION_TYPES, AGENT2ACTIONS, TRANSFORM_DESCRIPTIONS, UNIMPLEMENTED_ACTIONS
         bases = ({a for roster in AGENT2ACTIONS.values() for a in roster}
                  | {a for group in ACTION_TYPES.values() for a in group}) \
             - UNIMPLEMENTED_ACTIONS

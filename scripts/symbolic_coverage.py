@@ -121,9 +121,8 @@ def solvers_for(task):
     """{solver: one instance per font colour the task suggests}: the same
     solver tried against each colour its training pairs give for the missing
     or background cells (symbolic_module.font_value_candidates)."""
-    from symbolic.symbolic_module import SymbolicModule
-
     from symbolic.rule_solver import RuleSearchSolver
+    from symbolic.symbolic_module import SymbolicModule
 
     modules = SymbolicModule.for_task(task)
     solvers = {name: [getattr(module, name) for module in modules] for name in SOLVERS if name != "rule_search"}

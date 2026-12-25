@@ -1,5 +1,8 @@
+"""What a task is to the rest of the code: its training pairs (ARCSubtask) and its test pair (ARCTask)."""
 from typing import List, Optional
+
 import numpy as np
+
 
 class ARCSubtask:
     def __init__(self, label:str, train_inp:np.array, train_out:np.array):

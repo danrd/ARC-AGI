@@ -67,7 +67,12 @@ def test_the_model_cache_defaults_somewhere_writable():
         "every other data path here (blocks_dir, ARCDataset's) is relative"
     )
     repo_root = Path(__file__).resolve().parents[1]
-    assert (repo_root / default).is_dir(), f"{default!r} is not a directory in the repo"
+    # The folder is gitignored and made by the first download, so a fresh
+    # clone does not have it: what has to hold is that it can be made there.
+    target = repo_root / default
+    existing = next(p for p in (target, *target.parents) if p.exists())
+    assert existing.is_relative_to(repo_root), f"{default!r} leaves the repo"
+    assert existing.is_dir() and os.access(existing, os.W_OK), f"{default!r} cannot be made under {existing}"
 
 
 def test_resolve_local_model_path_downloads_the_quant_file():

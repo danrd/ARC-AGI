@@ -1,11 +1,13 @@
+"""SymbolicAnalyzer: what changes between input and output in each pair, and what all the pairs agree on."""
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import List, Tuple, Dict, Optional, Any
-from collections import defaultdict, Counter
+from typing import Any, Dict, List, Optional, Tuple
+
 import numpy as np
-from symbolic.summaries import GridSummary, calculate_shape_similarity
-from symbolic.utils import BACKGROUND_NONE, infer_task_canvas, resolve_background
 
 from symbolic.color_names import COLORS_MAPPING
+from symbolic.summaries import GridSummary, calculate_shape_similarity
+from symbolic.utils import BACKGROUND_NONE, infer_task_canvas, resolve_background
 
 #: Kept as the name the rest of this module already uses.
 colors_mapping = COLORS_MAPPING

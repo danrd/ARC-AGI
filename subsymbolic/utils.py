@@ -1,6 +1,9 @@
-import numpy as np
+"""Reading a model's reply as a grid, the grammar that holds it to one, and string distances."""
 from collections import Counter
+
 import matplotlib.pyplot as plt
+import numpy as np
+
 
 def levenshtein_distance(s1: str, s2: str) -> int:
     """Compute the Levenshtein distance between two strings.

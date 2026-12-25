@@ -1,29 +1,18 @@
+"""From an observation to features: the encoders of the grid, the objects and their relations that rl.policy reads."""
 import copy
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_geometric.nn import GATConv, global_mean_pool, global_max_pool
-from torch_geometric.data import Data, Batch
 from gymnasium import spaces
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
+from torch_geometric.data import Batch, Data
+from torch_geometric.nn import GATConv, global_max_pool, global_mean_pool
 
-from symbolic.objects_analysis import (
-    COLOR,
-    OBJECT_DIM,
-    POSITION,
-    SIZE,
-    TOPOLOGY,
-    group_indices,
-)
 from symbolic import cell_features as cell_feature_schema
-from symbolic.summaries import (
-    RELATION_DIM,
-    SHAPE_REL,
-    SIMILARITY_REL,
-    SPATIAL_REL,
-    relation_group_indices,
-)
+from symbolic.objects_analysis import COLOR, OBJECT_DIM, POSITION, SIZE, TOPOLOGY, group_indices
+from symbolic.summaries import RELATION_DIM, SHAPE_REL, SIMILARITY_REL, SPATIAL_REL, relation_group_indices
+
 
 def unpadded_grid_features(extractor, grids, shapes=None, prepare=None):
     """Run `extractor` over the real grids, with observation padding off.

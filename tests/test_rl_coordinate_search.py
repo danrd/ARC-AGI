@@ -211,7 +211,7 @@ class TestSearchingAPair:
         assert len(found["solution"]) == 1
 
     def test_what_it_returns_solves_the_pair(self):
-        from rl.coordinate_search import pair_env, search_pair, CoordinateSearchSettings
+        from rl.coordinate_search import CoordinateSearchSettings, pair_env, search_pair
 
         inp = np.zeros((7, 7), dtype=int)
         out = inp.copy()

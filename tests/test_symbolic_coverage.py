@@ -160,7 +160,7 @@ class TestResuming:
     def test_a_task_already_in_the_file_is_not_run_again(self, tmp_path, monkeypatch):
         path = tmp_path / "out.jsonl"
         path.write_text(json.dumps(record("evaluation", "a", mixer={})) + "\n")
-        monkeypatch.setattr(coverage, "load_task_ids", lambda split: ["a"])
+        monkeypatch.setattr(coverage, "load_task_ids", lambda split, dataset="ARC": ["a"])
         printed = []
         monkeypatch.setattr("builtins.print", lambda *args, **kw: printed.append(args[0]))
         coverage.run(("evaluation",), path, workers=1, timeout=0)
@@ -170,7 +170,7 @@ class TestResuming:
 
 class TestShards:
     def test_a_shard_runs_every_nth_task_left_and_the_others_are_left_to_the_other_shards(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(coverage, "load_task_ids", lambda split: ["a", "b", "c", "d", "e"])
+        monkeypatch.setattr(coverage, "load_task_ids", lambda split, dataset="ARC": ["a", "b", "c", "d", "e"])
         seen = []
 
         class Pool:
@@ -183,7 +183,7 @@ class TestShards:
             def __exit__(self, *a):
                 return False
 
-            def submit(self, fn, split, task_id, timeout):
+            def submit(self, fn, split, task_id, timeout, dataset):
                 seen.append(task_id)
                 raise RuntimeError("stop after listing")
 

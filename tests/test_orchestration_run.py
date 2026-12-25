@@ -6,7 +6,6 @@ import numpy as np
 from orchestration import run as driver
 from orchestration.configs import OrchestrationOptions
 from subsymbolic.subsymbolic_module import SubsymbolicModule
-
 from tests.test_orchestration_assemble import GOOD, WRONG_SHAPE, Runner, judge, make_task, module
 
 

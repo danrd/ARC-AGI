@@ -1,6 +1,10 @@
+"""Small helpers of the RL layer: schedules, voting between grids, and the expansion of action types into names."""
 import random
+
 import numpy as np
-from symbolic.utils import crop_pad, adjust_grid_shape, grid_formatting  # noqa: F401 - re-exported for rl.plotting
+
+from symbolic.utils import adjust_grid_shape, crop_pad, grid_formatting  # noqa: F401 - re-exported for rl.plotting
+
 
 def linear_schedule(initial_value: float, final_value: float = 0.0):
     """Linear learning rate schedule.

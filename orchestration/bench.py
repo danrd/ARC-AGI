@@ -22,7 +22,6 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
-
 #: Grammars that hold the reply to the characters of a grid and say less about its shape than the system's own
 #: (subsymbolic.utils.build_grid_grammar): one loop over a character class, and the same per line.
 SIMPLE_GRAMMARS = {

@@ -11,8 +11,14 @@ from gymnasium import spaces
 
 from data.configs.rl_configs import lin
 from rl.arc_task import ARCSubtask
-from rl.features import (ARCCombinedExtractor, DeltaReadout, build_grid_arch,
-                         default_grid_arch, grid_arch_channels, grid_arch_width)
+from rl.features import (
+    ARCCombinedExtractor,
+    DeltaReadout,
+    build_grid_arch,
+    default_grid_arch,
+    grid_arch_channels,
+    grid_arch_width,
+)
 from rl.training import create_agent, create_vec_env
 
 GRID_WIDTH = 144

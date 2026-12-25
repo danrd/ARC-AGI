@@ -23,8 +23,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv  # noqa: E402
 from rl.arc_env import ARCGridWorld  # noqa: E402
 from rl.arc_task import ARCSubtask  # noqa: E402
 from rl.evaluation import describe_slot, evaluate_ARC_policy, step_label  # noqa: E402
-from rl.plotting import (collapsed_steps, describe_trace, plot_evaluation,  # noqa: E402
-                         plot_overview)
+from rl.plotting import collapsed_steps, describe_trace, plot_evaluation, plot_overview  # noqa: E402
 
 COORDINATE_ACTIONS = {0: "submit", 1: "red_fill", 2: "red_line", 3: "red_triangle"}
 

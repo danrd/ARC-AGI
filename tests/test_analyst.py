@@ -197,9 +197,9 @@ class TestRankAgents:
         the way SubsymbolicModule would - a missing template, an undeclared
         filter or a context key no one supplies fails here and nowhere else.
         """
+        from data.configs.agents_config import AGENTS_REGISTRY
         from subsymbolic.prompt_builder import ApproxTokenizer, PromptBuilder, PromptingConfig
         from subsymbolic.registry import FILTER_REGISTRY, RESOLVER_REGISTRY
-        from data.configs.agents_config import AGENTS_REGISTRY
 
         config = PromptingConfig(blocks=ANALYST_BLOCKS, resolvers=["examples", "summary"],
                                   filters=["grid"], token_limit=8000)

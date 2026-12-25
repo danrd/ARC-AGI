@@ -1,6 +1,5 @@
 """The notebooks the launcher makes: what they run, and where their output goes."""
 import json
-
 from pathlib import Path
 
 from scripts import kaggle_launch as launch
@@ -123,6 +122,7 @@ def test_a_push_that_exits_zero_with_an_error_is_a_refusal():
 
 def test_start_raises_when_the_first_push_is_refused_and_not_when_a_later_one_is(monkeypatch):
     from types import SimpleNamespace
+
     import pytest
     answers = iter(["Kernel push error: no quota", "Kernel version 1 successfully pushed."])
     monkeypatch.setattr(launch, "username", lambda: "me")

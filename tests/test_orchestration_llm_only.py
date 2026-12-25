@@ -280,6 +280,7 @@ class TestAids:
 
     def test_prompt_lookup_reaches_the_model_settings_from_the_command_line(self):
         from types import SimpleNamespace
+
         from subsymbolic.llm_setup import LlmConfig
         base = dict(model=MODEL, tokenizer=None, max_tokens=100, thinking=True, context=14000, aids=[])
         on = llm_only.params_from_args(SimpleNamespace(**base, prompt_lookup=10))["llm"]
@@ -289,6 +290,7 @@ class TestAids:
 
     def test_aids_for_a_module_whose_prompt_has_no_place_for_them_are_refused_and_not_dropped(self):
         import pytest
+
         from orchestration.configs import ExperimentConfig
         from subsymbolic.prompt_builder import ApproxTokenizer, PromptBuilder
         from subsymbolic.registry import FILTER_REGISTRY, RESOLVER_REGISTRY

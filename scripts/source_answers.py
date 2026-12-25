@@ -95,6 +95,7 @@ TRANSFORM_RUNS = "transform_b_transform_b_*.json"
 
 def make_answers(workers, transform_glob=TRANSFORM_RUNS, split=SPLIT, dataset="ARC", symcov_glob="symcov_a_*.jsonl"):
     from functools import partial
+
     from scripts.rl_compare import read_lines
 
     kept, found = {}, []

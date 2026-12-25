@@ -12,10 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from symbolic.objects_analysis import GridObject
-from symbolic.summaries import (
-    RELATION_FEATURE_NAMES,
-    RelationAnalyzer,
-)
+from symbolic.summaries import RELATION_FEATURE_NAMES, RelationAnalyzer
 
 
 def _object(coords, grid_shape, color=3, label="complex_0"):

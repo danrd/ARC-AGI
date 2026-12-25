@@ -178,8 +178,8 @@ def test_a_refusal_for_one_job_does_not_keep_a_job_behind_it_from_starting():
 
 
 def test_the_real_start_turns_a_push_the_launcher_refused_into_the_queue_s_refusal(monkeypatch):
-    import pytest
     import kaggle_launch
+    import pytest
 
     def refuse(*args, **kwargs):
         raise kaggle_launch.PushRefused("Kernel push error: quota")

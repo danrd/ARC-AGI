@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import numpy as np
 
-
 from rl.rl_job import narrowed_for_task
 
 
@@ -172,8 +171,9 @@ class TestSizingTheObjectSlots:
         assert object_slots(self._task(one, one, three), 1) == 3
 
     def test_the_config_gets_the_task_s_own_slot_count(self):
-        import rl.search_hints as hints
         import pytest
+
+        import rl.search_hints as hints
 
         monkeypatch = pytest.MonkeyPatch()
         monkeypatch.setattr(hints, "feasible_from_branches",
@@ -286,11 +286,12 @@ class TestATaskWhoseGridsHoldOneObject:
     def test_the_relation_block_is_not_empty(self, monkeypatch):
         """The property the floor exists for, checked against the env that
         declares the block rather than against the number."""
+        import numpy as np
+
         import rl.search_hints as hints
         from rl.arc_task import ARCSubtask
         from rl.rl_job import narrowed_for_task
         from rl.training import create_ARC_env
-        import numpy as np
 
         monkeypatch.setattr(hints, "feasible_from_branches",
                             lambda *a, **k: ({0: "submit", 1: "black_recolor"}, {}))
@@ -309,8 +310,9 @@ class TestATaskWhoseGridsHoldOneObject:
         assert width > 0, "a zero-width relation block is what broke"
 
     def test_a_task_with_more_objects_is_untouched(self):
-        from rl.rl_job import object_slots
         import numpy as np
+
+        from rl.rl_job import object_slots
 
         class _Sub:
             def __init__(self, grid):
@@ -359,8 +361,7 @@ class TestTheAgentDecidesWhatTheActionsName:
         """An object-addressed env has no cells to hand these, so one in a
         roster would reach the object dispatch and do nothing - a slot in
         every search that enumerates the vocabulary, wasted."""
-        from data.configs.env_configs import (ACTION_TYPES, AGENT2ACTIONS,
-                                              COORDINATE_ACTIONS)
+        from data.configs.env_configs import ACTION_TYPES, AGENT2ACTIONS, COORDINATE_ACTIONS
 
         rostered = {a for roster in AGENT2ACTIONS.values() for a in roster}
         typed = {a for group in ACTION_TYPES.values() for a in group}

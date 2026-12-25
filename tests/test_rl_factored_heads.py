@@ -19,8 +19,7 @@ import numpy as np
 import pytest
 import torch
 
-from rl.action_structure import (NO_COLOUR, NO_DIRECTION, ActionStructure, objects_taken,
-                                 parse_name)
+from rl.action_structure import NO_COLOUR, NO_DIRECTION, ActionStructure, objects_taken, parse_name
 from symbolic.objects_analysis import OBJECT_DIM, OBJECT_SCHEMA
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

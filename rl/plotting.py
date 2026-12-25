@@ -1,11 +1,19 @@
+"""Pictures of a rollout: its grids step by step, and several evaluations side by side."""
 import textwrap
-import numpy as np
+
 import matplotlib
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.gridspec import GridSpec
 from matplotlib.patches import Rectangle
+
 from rl.utils import crop_pad, get_step_description, grid_formatting
-from utils.plotting import ARC_CMAP_HIGHLIGHT, ARC_NORM_HIGHLIGHT, plot_grids_comparison, plot_rewards  # noqa: F401 - plot_grids_comparison/plot_rewards re-exported, RL-specific callers import them from here
+from utils.plotting import (  # noqa: F401 - plot_grids_comparison/plot_rewards re-exported, RL-specific callers import them from here
+    ARC_CMAP_HIGHLIGHT,
+    ARC_NORM_HIGHLIGHT,
+    plot_grids_comparison,
+    plot_rewards,
+)
 
 
 def _select_step_indices(total_steps, num_steps_to_plot, rewards, prioritize_eventful):

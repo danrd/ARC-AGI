@@ -1,0 +1,27 @@
+{
+ "steps": [
+  {
+   "name": "arc2_gemma31b",
+   "command": [
+    "-m",
+    "orchestration.llm_only",
+    "--dataset",
+    "ARC2",
+    "--split",
+    "evaluation",
+    "--model",
+    "unsloth/gemma-4-31B-it-GGUF:gemma-4-31B-it-Q4_K_S.gguf",
+    "--tokenizer",
+    "google/gemma-4-31B-it",
+    "--max-tokens",
+    "1200",
+    "--hours",
+    "8",
+    "--skip",
+    "data/experiments/runs/kaggle/arc2_llm_only_*.jsonl",
+    "--out",
+    "{out}.jsonl"
+   ]
+  }
+ ]
+}

@@ -13,7 +13,6 @@ The conflict is measured on the largest feature set (rich_ext) after the reachab
 """
 import argparse
 import json
-import resource
 import sys
 import time
 from collections import Counter
@@ -22,11 +21,18 @@ from pathlib import Path
 
 import numpy as np
 
+try:
+    import resource
+except ImportError:
+    resource = None
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from data.datasets.splits import DATASETS, load_split  # noqa: E402 - after the path is set
 from symbolic import rule_diagnosis, rule_search, transformed_rules  # noqa: E402 - after the path is set
 
 DATA = REPO_ROOT / "data" / "datasets" / "ARC"
+_DEFAULT_DATA = DATA
 MEMORY_LIMIT = 6 * 2 ** 30
 CONFLICT_SET = "rich_ext"
 
@@ -75,7 +81,8 @@ def diagnose(task, challenge, solution, feature_sets, seconds, relational=True):
 
 
 def probe(task, challenge, solution, feature_sets, seconds):
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
+    if resource is not None:
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
     try:
         return diagnose(task, challenge, solution, feature_sets, seconds)
     except MemoryError:
@@ -84,6 +91,7 @@ def probe(task, challenge, solution, feature_sets, seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
     parser.add_argument("--split", nargs="*", default=["training", "evaluation"])
     parser.add_argument("--tasks", nargs="*")
     parser.add_argument("--sets", nargs="*", default=["core", "rich", "rich_ext"])
@@ -94,10 +102,13 @@ def main():
     parser.add_argument("--timeout", type=float, default=700.0)
     parser.add_argument("--out", default=str(REPO_ROOT / "data" / "experiments" / "failure_probe.json"))
     args = parser.parse_args()
-    report = {"sets": args.sets, "shard": [args.shard, args.shards], "splits": {}}
+    report = {"dataset": args.dataset, "sets": args.sets, "shard": [args.shard, args.shards], "splits": {}}
     for split in args.split:
-        challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
-        solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+        if args.dataset == "ARC" and DATA != _DEFAULT_DATA:
+            challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
+            solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+        else:
+            challenges, solutions = load_split(split, args.dataset)
         tasks = [t for t in (args.tasks or challenges) if t in challenges][args.shard::args.shards]
         records = []
         with ProcessPoolExecutor(args.workers) as pool:

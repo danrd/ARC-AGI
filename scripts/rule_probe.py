@@ -19,9 +19,11 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from data.datasets.splits import DATASETS, load_split  # noqa: E402 - after the path is set
 from symbolic import rule_search  # noqa: E402 - after the path is set
 
 DATA = REPO_ROOT / "data" / "datasets" / "ARC"
+_DEFAULT_DATA = DATA
 
 
 def same_shape(challenge, solutions):
@@ -60,6 +62,7 @@ def probe(task, challenge, solutions, feature_sets, strategy="shortest", thresho
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
     parser.add_argument("--split", nargs="*", default=["training", "evaluation"])
     parser.add_argument("--tasks", nargs="*")
     parser.add_argument("--sets", nargs="*", default=["core", "rich"])
@@ -76,12 +79,15 @@ def main():
     parser.add_argument("--timeout", type=float, default=300.0, help="seconds a task may take before it counts as unsolved")
     parser.add_argument("--out", default=str(REPO_ROOT / "data" / "experiments" / "rule_probe.json"))
     args = parser.parse_args()
-    report = {"sets": args.sets, "strategy": args.strategy, "threshold_cost": args.threshold_cost,
+    report = {"dataset": args.dataset, "sets": args.sets, "strategy": args.strategy, "threshold_cost": args.threshold_cost,
               "relational": args.relational, "wide": args.wide, "keep": args.keep,
               "shard": [args.shard, args.shards], "splits": {}}
     for split in args.split:
-        challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
-        solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+        if args.dataset == "ARC" and DATA != _DEFAULT_DATA:
+            challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
+            solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+        else:
+            challenges, solutions = load_split(split, args.dataset)
         tasks = [t for t in (args.tasks or challenges) if t in challenges and same_shape(challenges[t], solutions[t])]
         tasks = tasks[args.shard::args.shards]
         records = []

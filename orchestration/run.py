@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from data.datasets.splits import DATASETS, load_split
 from orchestration.assemble import assemble, rank_roster, solve_with_orchestration
 from orchestration.configs import AgentRunConfig, OrchestrationOptions, SystemRunConfig
 from orchestration.hierarchy import _read_grid
@@ -35,11 +36,15 @@ from subsymbolic.utils import parse_llm_output
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data" / "datasets" / "ARC"
+_DEFAULT_DATA = DATA
 
 
-def load_task(split: str, task_id: str) -> ARCTask:
-    challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
-    solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+def load_task(split: str, task_id: str, dataset: str = "ARC") -> ARCTask:
+    if dataset == "ARC" and DATA != _DEFAULT_DATA:
+        challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
+        solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+    else:
+        challenges, solutions = load_split(split, dataset)
     data = challenges[task_id]
     subtasks = [ARCSubtask(f"{task_id}_{i}", np.array(p["input"]), np.array(p["output"]))
                 for i, p in enumerate(data["train"])]
@@ -144,6 +149,7 @@ def main():
     parser.add_argument("command", nargs="?", choices=["run", "summary"], default="run")
     parser.add_argument("--tasks", nargs="*", default=[])
     parser.add_argument("--tasks-file", help="a file of task ids, whitespace-separated")
+    parser.add_argument("--dataset", choices=tuple(DATASETS), default="ARC")
     parser.add_argument("--split", choices=["training", "evaluation"], default="evaluation")
     parser.add_argument("--model", help="GGUF repository and file: REPO:FILE")
     parser.add_argument("--tokenizer")
@@ -201,10 +207,10 @@ def main():
         rl_start = lambda task: RLJobHandle(task, partial(_rl_training_worker, rl_config=copy.deepcopy(settings)))  # noqa: E731
     try:
         for task_id in todo:
-            record = run_task(load_task(args.split, task_id), options, module, verify, rl_start,
+            record = run_task(load_task(args.split, task_id, args.dataset), options, module, verify, rl_start,
                               args.max_iterations, args.rl_wait, registry=registry)
             record.update({"key": key_of(task_id, options, args.roster), "options": vars(options),
-                           "roster": args.roster, "model": args.model, "split": args.split})
+                           "roster": args.roster, "model": args.model, "split": args.split, "dataset": args.dataset})
             with open(args.out, "a") as handle:
                 handle.write(json.dumps(record) + "\n")
             print(f"{task_id}: solved={record['solved']} source={record['source']} {record['seconds']}s", flush=True)

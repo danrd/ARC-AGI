@@ -210,32 +210,32 @@ Around that rule there are options, each off by default and each leaving the rul
 
 ```mermaid
 graph TD
-  data["data (8)"]
+  data["data (9)"]
   orchestration["orchestration (23)"]
   rl["rl (20)"]
   scripts["scripts (25)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (16)"]
-  tests["tests (102)"]
+  tests["tests (103)"]
   utils["utils (3)"]
   tests -->|114| rl
   tests -->|48| subsymbolic
-  tests -->|42| orchestration
+  tests -->|43| orchestration
   tests -->|42| symbolic
   orchestration -->|32| subsymbolic
-  tests -->|22| data
+  tests -->|23| data
   scripts -->|17| rl
   rl -->|13| symbolic
   rl -->|11| data
   scripts -->|9| symbolic
-  tests -->|8| scripts
+  tests -->|9| scripts
+  scripts -->|8| data
   orchestration -->|7| rl
   orchestration -->|7| symbolic
   scripts -->|6| subsymbolic
+  orchestration -->|5| data
   data -->|3| rl
-  orchestration -->|3| data
   rl -->|3| utils
-  scripts -->|3| data
   scripts -->|3| orchestration
   subsymbolic -->|2| symbolic
   data -->|1| symbolic
@@ -255,6 +255,7 @@ graph TD
 | `data.configs.env_configs` | 15 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
+| `data.datasets.splits` | 8 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -273,7 +274,7 @@ graph TD
 | `orchestration.regrade_llm_only` | 1 |
 | `orchestration.roster` | 3 |
 | `orchestration.rule_report` | 1 |
-| `orchestration.run` | 4 |
+| `orchestration.run` | 5 |
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
@@ -317,7 +318,7 @@ graph TD
 | `scripts.solved_by_source` | 0 |
 | `scripts.source_answers` | 0 |
 | `scripts.stroke_census` | 0 |
-| `scripts.symbolic_coverage` | 2 |
+| `scripts.symbolic_coverage` | 3 |
 | `scripts.sync_llm_kit` | 0 |
 | `scripts.tpu_gemma_probe` | 0 |
 | `scripts.transform_probe` | 0 |

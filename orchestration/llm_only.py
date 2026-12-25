@@ -21,11 +21,13 @@ import json
 import random
 import re
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 
+from data.datasets.splits import DATASETS, load_split
 from orchestration.run import answer_of, load_task, read_lines
 from subsymbolic.local_config import gpu_notebook_params
 
@@ -242,9 +244,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", required=True, help="GGUF repository and file: REPO:FILE")
     parser.add_argument("--tokenizer")
+    parser.add_argument("--dataset", choices=tuple(DATASETS), default="ARC")
     parser.add_argument("--split", choices=["training", "evaluation"], default="evaluation")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--tasks-file", default=str(TASKS_FILE), help="JSON of {task id: difficulty}")
+    parser.add_argument("--tasks-file", default=None, help="JSON of {task id: difficulty}; defaults to llm_tasks.json "
+                        "for ARC and every task of the split for ARC2")
     parser.add_argument("--limit", type=int, help="only the first N of the shuffled tasks")
     parser.add_argument("--small", type=int, help="instead of the shuffled order, the N tasks with the fewest cells among "
                         "those with at most --max-examples examples")
@@ -275,11 +279,18 @@ def main():
         print(f"no tokenizer for {args.tokenizer} ({type(error).__name__}); counting tokens by whitespace", flush=True)
         from subsymbolic.prompt_builder import ApproxTokenizer
         tokenizer = ApproxTokenizer()
-    difficulties = task_difficulties(args.tasks_file)
-    ids = ids_from_args(args, difficulties)
+    if args.tasks_file is not None:
+        difficulties = task_difficulties(args.tasks_file)
+    elif args.dataset == "ARC":
+        difficulties = task_difficulties(TASKS_FILE)
+    else:
+        challenges, _ = load_split(args.split, args.dataset)
+        difficulties = {t: "unknown" for t in challenges}
+    loader = partial(load_task, dataset=args.dataset)
+    ids = ids_from_args(args, difficulties, loader=loader)
     module = SubsymbolicModule(config, tokenizer)
     try:
-        run(ids, module, args.out, args.split, args.hours, args.skip, difficulties=difficulties,
+        run(ids, module, args.out, args.split, args.hours, args.skip, loader=loader, difficulties=difficulties,
             reply_limit=10 ** 6 if args.thinking else 6000, aids=args.aids)
     finally:
         module.close()

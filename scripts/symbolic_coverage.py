@@ -42,8 +42,10 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from data.datasets.splits import DATASETS, load_split, split_paths  # noqa: E402 - after the path is set
 
 DATA = REPO_ROOT / "data" / "datasets" / "ARC"
+_DEFAULT_DATA = DATA
 SOLVERS = ("mixer", "upscale_or_covering", "color_restore", "rule_search")
 
 
@@ -51,20 +53,28 @@ class TimedOut(Exception):
     pass
 
 
-def load_task_ids(split):
+def load_task_ids(split, dataset="ARC"):
     """Task ids of one split, in file order."""
-    with open(DATA / f"{split}_challenges.json") as handle:
+    if dataset == "ARC" and DATA != _DEFAULT_DATA:
+        path = DATA / f"{split}_challenges.json"
+    else:
+        path, _ = split_paths(split, dataset)
+    with open(path) as handle:
         return list(json.load(handle))
 
 
-def load_task(split, task_id):
+def load_task(split, task_id, dataset="ARC"):
     """One ARCTask, the test pair being the first."""
     from rl.arc_task import ARCSubtask, ARCTask
 
-    with open(DATA / f"{split}_challenges.json") as handle:
-        challenge = json.load(handle)[task_id]
-    with open(DATA / f"{split}_solutions.json") as handle:
-        answer = json.load(handle)[task_id]
+    if dataset == "ARC" and DATA != _DEFAULT_DATA:
+        with open(DATA / f"{split}_challenges.json") as handle:
+            challenge = json.load(handle)[task_id]
+        with open(DATA / f"{split}_solutions.json") as handle:
+            answer = json.load(handle)[task_id]
+    else:
+        challenges, solutions = load_split(split, dataset)
+        challenge, answer = challenges[task_id], solutions[task_id]
     subtasks = [ARCSubtask(f"{task_id}_{index}", np.array(pair["input"]), np.array(pair["output"]))
                 for index, pair in enumerate(challenge["train"])]
     return ARCTask(label=task_id, subtasks=subtasks,
@@ -74,22 +84,24 @@ def load_task(split, task_id):
 
 class _Alarm:
     """SIGALRM around a block; a no-op where it cannot ring (not the main
-    thread, or no seconds)."""
+    thread, no SIGALRM on Windows, or no seconds)."""
 
     def __init__(self, seconds):
         self.seconds = int(seconds)
+        self._active = False
 
     def __enter__(self):
-        if self.seconds > 0:
+        if self.seconds > 0 and hasattr(signal, "SIGALRM"):
             def ring(*_):
                 raise TimedOut()
 
             self.previous = signal.signal(signal.SIGALRM, ring)
             signal.alarm(self.seconds)
+            self._active = True
         return self
 
     def __exit__(self, *_):
-        if self.seconds > 0:
+        if self._active:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, self.previous)
         return False
@@ -162,10 +174,10 @@ def _same(grid, answer):
     return grid is not None and np.array_equal(np.asarray(grid), answer)
 
 
-def score_by_id(split, task_id, timeout):
+def score_by_id(split, task_id, timeout, dataset="ARC"):
     """Top-level so a process pool can pickle it."""
-    task = load_task(split, task_id)
-    return {"split": split, "task": task_id, "solvers": score_task(task, solvers_for(task), timeout)}
+    task = load_task(split, task_id, dataset)
+    return {"split": split, "task": task_id, "dataset": dataset, "solvers": score_task(task, solvers_for(task), timeout)}
 
 
 def read_records(path):
@@ -235,13 +247,13 @@ def solved_ids(records, split=None):
     return {name: sorted(ids) for name, ids in by_solver.items()}
 
 
-def run(splits, out, workers, timeout, limit=0, shard=0, shards=1):
+def run(splits, out, workers, timeout, limit=0, shard=0, shards=1, dataset="ARC"):
     """Score every task of `splits` not already in `out`, appending as each
     finishes. A worker killed for memory takes its pending tasks with it, so
     the pool is rebuilt for what is left, up to three times. A shard takes every shards-th of the tasks left."""
     done = read_records(out)
     todo = [(split, task_id) for split in splits
-            for task_id in load_task_ids(split)[:limit or None]
+            for task_id in load_task_ids(split, dataset)[:limit or None]
             if (split, task_id) not in done][shard::shards]
     print(f"{len(done)} tasks already in {out}; {len(todo)} to go", flush=True)
     breaks = 0
@@ -251,7 +263,7 @@ def run(splits, out, workers, timeout, limit=0, shard=0, shards=1):
             try:
                 with ProcessPoolExecutor(max_workers=workers, max_tasks_per_child=1,
                                          mp_context=multiprocessing.get_context("spawn")) as pool:
-                    futures = {pool.submit(score_by_id, split, task_id, timeout): (split, task_id)
+                    futures = {pool.submit(score_by_id, split, task_id, timeout, dataset): (split, task_id)
                                for split, task_id in todo}
                     for future in as_completed(futures):
                         record = future.result()
@@ -269,6 +281,7 @@ def run(splits, out, workers, timeout, limit=0, shard=0, shards=1):
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
     parser.add_argument("--split", default="evaluation", choices=("training", "evaluation", "both"))
     parser.add_argument("--out", default="symbolic_coverage.jsonl")
     parser.add_argument("--workers", type=int, default=2)
@@ -283,7 +296,8 @@ def main():
     args = parser.parse_args()
     splits = ("training", "evaluation") if args.split == "both" else (args.split,)
     records = (read_records(args.out) if args.summary_only
-               else run(splits, args.out, args.workers, args.timeout, args.limit, args.shard, args.shards))
+               else run(splits, args.out, args.workers, args.timeout, args.limit, args.shard, args.shards,
+                        args.dataset))
     wanted = [record for record in records.values() if record["split"] in splits]
     print(render(summarise(wanted)))
     for split in splits:

@@ -20,6 +20,7 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from data.datasets.splits import DATASETS, load_split  # noqa: E402 - after the path is set
 from orchestration import source_selection as sel  # noqa: E402 - after the path is set
 
 RUNS = REPO_ROOT / "data/experiments/runs/kaggle"
@@ -28,12 +29,12 @@ MODULES = ("mixer", "upscale_or_covering", "color_restore")
 SPLIT = "evaluation"
 
 
-def module_answer(task_id, instance_of):
+def module_answer(task_id, instance_of, split=SPLIT, dataset="ARC"):
     """The grid of the first symbolic module kept for the task, made again."""
     from scripts.symbolic_coverage import load_task, solvers_for
     from symbolic.symbolic_module import checked_solve
 
-    task = load_task(SPLIT, task_id)
+    task = load_task(split, task_id, dataset)
     solvers = solvers_for(task)
     for name in MODULES:
         if name in instance_of:
@@ -48,23 +49,27 @@ def module_answer(task_id, instance_of):
 MEMORY_LIMIT = 4 * 2 ** 30
 
 
-def rule_answer(task_id):
+def rule_answer(task_id, split=SPLIT, dataset="ARC"):
     """The first answer and the length of the cheapest rule behind a transformation (as scripts/transform_probe.py);
     None for a task whose search did not fit in memory."""
-    import resource
-
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
     try:
-        return _rule_answer(task_id)
+        import resource
+    except ImportError:
+        resource = None
+    if resource is not None:
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
+    try:
+        return _rule_answer(task_id, split, dataset)
     except MemoryError:
         return task_id, None
 
 
-def _rule_answer(task_id):
+def _rule_answer(task_id, split=SPLIT, dataset="ARC"):
     from symbolic import rule_search, transformed_rules
 
     rule_search.RELATIONAL = True
-    challenge = json.loads((DATA / f"{SPLIT}_challenges.json").read_text())[task_id]
+    challenges, _ = load_split(split, dataset)
+    challenge = challenges[task_id]
     found = transformed_rules.candidates(challenge["train"], np.asarray(challenge["test"][0]["input"]),
                                          ("core", "rich", "rich_ext"), 400.0)
     guesses = transformed_rules.attempts(found) if found else []
@@ -85,23 +90,28 @@ def llm_answers():
     return out
 
 
-def make_answers(workers):
+TRANSFORM_RUNS = "transform_b_transform_b_*.json"
+
+
+def make_answers(workers, transform_glob=TRANSFORM_RUNS, split=SPLIT, dataset="ARC", symcov_glob="symcov_a_*.jsonl"):
+    from functools import partial
     from scripts.rl_compare import read_lines
 
     kept, found = {}, []
-    for path in glob.glob(str(RUNS / "symcov_a_*.jsonl")):
+    for path in glob.glob(str(RUNS / symcov_glob)):
         for record in read_lines(path):
-            if record["split"] == SPLIT:
+            if record["split"] == split:
                 kept[record["task"]] = {n: f["instance"] for n, f in record["solvers"].items()
                                         if n in MODULES and f["kept"]}
-    for path in glob.glob(str(RUNS / "transform_a_transform_*.json")):
-        found += [r["task"] for r in json.loads(Path(path).read_text())["splits"][SPLIT]["records"] if r["rule"]]
-    answers = {"modules": {}, "rules": {}, "llm": llm_answers()}
+    for path in glob.glob(str(RUNS / transform_glob)):
+        found += [r["task"] for r in json.loads(Path(path).read_text())["splits"][split]["records"] if r["rule"]]
+    answers = {"modules": {}, "rules": {}, "llm": llm_answers() if dataset == "ARC" else {}}
     with ProcessPoolExecutor(workers) as pool:
-        for task, grid in pool.map(module_answer, [t for t, k in kept.items() if k], [k for k in kept.values() if k]):
+        for task, grid in pool.map(partial(module_answer, split=split, dataset=dataset),
+                                   [t for t, k in kept.items() if k], [k for k in kept.values() if k]):
             if grid is not None:
                 answers["modules"][task] = grid
-        for task, got in pool.map(rule_answer, found):
+        for task, got in pool.map(partial(rule_answer, split=split, dataset=dataset), found):
             if got is not None:
                 answers["rules"][task] = got
     return answers
@@ -118,20 +128,26 @@ def per_task(answers):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
+    parser.add_argument("--split", default=SPLIT, choices=("training", "evaluation"))
     parser.add_argument("--answers", default=str(REPO_ROOT / "data/experiments/source_answers_eval.json"))
+    parser.add_argument("--transform-glob", default=TRANSFORM_RUNS)
+    parser.add_argument("--symcov-glob", default="symcov_a_*.jsonl")
     parser.add_argument("--score-only", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     if not args.score_only:
-        Path(args.answers).write_text(json.dumps(make_answers(args.workers)) + "\n")
+        Path(args.answers).write_text(json.dumps(make_answers(args.workers, args.transform_glob, args.split,
+                                                              args.dataset, args.symcov_glob)) + "\n")
     answers = json.loads(Path(args.answers).read_text())
-    solutions = {t: np.asarray(s[0]) for t, s in json.loads((DATA / f"{SPLIT}_solutions.json").read_text()).items()}
+    _, raw_solutions = load_split(args.split, args.dataset)
+    solutions = {t: np.asarray(s[0]) for t, s in raw_solutions.items()}
     tasks = per_task(answers)
     print({k: len(v) for k, v in answers.items()}, "tasks with any answer:", len(tasks), "of", len(solutions))
     for source in sel.ORDER:
         ok = sum(sel.same(np.asarray(v[source][0]), solutions[t]) for t, v in tasks.items() if source in v)
         print(f"  {source}: {ok} right of {len(answers[source])} answered")
-    for limit in (2, 3, 4, float("inf")):
+    for limit in (2, 3, 4, 5, float("inf")):
         for name in sel.STRATEGIES:
             r = sel.score(tasks, solutions, name, limit)
             print(f"rule length <= {limit}: {name:8} right {r['right']:3} of {r['answered']:3} answered  {r['by_source']}")

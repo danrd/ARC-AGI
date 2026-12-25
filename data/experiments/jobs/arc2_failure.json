@@ -1,0 +1,26 @@
+{
+ "steps": [
+  {
+   "name": "arc2_failure",
+   "command": [
+    "scripts/failure_probe.py",
+    "--dataset",
+    "ARC2",
+    "--split",
+    "evaluation",
+    "--shard",
+    "{shard}",
+    "--shards",
+    "{shards}",
+    "--workers",
+    "4",
+    "--search-seconds",
+    "400",
+    "--timeout",
+    "700",
+    "--out",
+    "{out}.json"
+   ]
+  }
+ ]
+}

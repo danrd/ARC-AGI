@@ -20,9 +20,11 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from data.datasets.splits import DATASETS, load_split  # noqa: E402 - after the path is set
 from symbolic import rule_search, transformed_rules  # noqa: E402 - after the path is set
 
 DATA = REPO_ROOT / "data" / "datasets" / "ARC"
+_DEFAULT_DATA = DATA
 
 
 def probe(task, challenge, solutions, feature_sets, seconds, relational=True):
@@ -48,6 +50,7 @@ def probe(task, challenge, solutions, feature_sets, seconds, relational=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
     parser.add_argument("--split", nargs="*", default=["training", "evaluation"])
     parser.add_argument("--tasks", nargs="*")
     parser.add_argument("--sets", nargs="*", default=["core", "rich", "rich_ext"])
@@ -60,10 +63,14 @@ def main():
     parser.add_argument("--timeout", type=float, default=900.0, help="seconds a task may take before it counts as unsolved")
     parser.add_argument("--out", default=str(REPO_ROOT / "data" / "experiments" / "transform_probe.json"))
     args = parser.parse_args()
-    report = {"sets": args.sets, "relational": not args.no_relational, "shard": [args.shard, args.shards], "splits": {}}
+    report = {"dataset": args.dataset, "sets": args.sets, "relational": not args.no_relational,
+              "shard": [args.shard, args.shards], "splits": {}}
     for split in args.split:
-        challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
-        solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+        if args.dataset == "ARC" and DATA != _DEFAULT_DATA:
+            challenges = json.loads((DATA / f"{split}_challenges.json").read_text())
+            solutions = json.loads((DATA / f"{split}_solutions.json").read_text())
+        else:
+            challenges, solutions = load_split(split, args.dataset)
         tasks = [t for t in (args.tasks or challenges) if t in challenges][args.shard::args.shards]
         records = []
         with ProcessPoolExecutor(args.workers) as pool:

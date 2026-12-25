@@ -1,10 +1,16 @@
-import numpy as np
+"""Monte Carlo tree search over an ARCGridWorld, and the collecting, pruning and replaying of its rollouts.
+
+The tree works on snapshots and never touches the environment (EnvironmentSimulator). SearchPolicy says how an
+iteration is spent, PlayoutPolicy which actions a playout draws; rl.search_hints runs the search for a task.
+"""
 import collections
 import itertools
-import random
 import math
-from typing import Dict, Any, List, Optional
-from copy import copy, deepcopy
+import random
+from copy import deepcopy
+from typing import Any, Dict, List, Optional
+
+import numpy as np
 from tqdm import tqdm
 
 
@@ -267,9 +273,10 @@ class SearchPolicy:
     """How the tree spends an iteration: what it descends through, what it
     expands, and what it assumes about a move nobody has tried.
 
-    Every field is off by default, so a SearchPolicy() reproduces the plain
-    UCB1 search this module has always run - the measurements that justify
-    turning any of them on are in the attributes below.
+    fpu, widening, factored selection and transpositions are off by default,
+    which leaves plain UCB1 - the measurements that justify turning any of
+    them on are in the attributes below. dedupe is on: it drops work that
+    cannot find anything rather than choosing between ways of looking.
 
     c: UCB1's exploration constant.
 
@@ -290,9 +297,9 @@ class SearchPolicy:
         descends instead of expanding. This is the other half of the same
         problem - fpu lets the search descend through the children a node
         has, widening stops it from having to make all of them first.
-        Enabling it also shuffles the expansion order, because the pool
-        arrives in itertools.product order (every object pair of transform
-        0, then transform 1) and a bounded prefix of that is not a sample.
+        Off because it has not paid: on 40 training tasks, two seeds, 8
+        seconds a search over SEARCH_BASE, (2.0, 0.5) solved the same 16 of
+        80 runs as no widening and came no closer on the rest.
 
     selection: 'ucb1' scores whole actions. 'factored' scores the three
         components of a MultiDiscrete action - (transform, obj_1, obj_2) -
@@ -309,10 +316,22 @@ class SearchPolicy:
         naming: the env's repetition penalty reads prev_action, so two
         copies of a grid can score a next step differently, and this merges
         them anyway.
+
+    dedupe: drop an expansion that lands on a position the tree already
+        holds, and take the next action instead. That is an action that did
+        nothing (the child is its parent again) as much as two orders of the
+        same moves. Between a quarter and nearly all of the steps on ten
+        training tasks changed nothing, and each one kept as a child is a
+        playout from a position that already had one.
+
+    tries: how many actions one expansion may go through looking for a new
+        position. Bounded so that a node whose actions all do nothing costs
+        an iteration about one playout more, not its whole pool; when they
+        run out the iteration plays out from the node itself.
     """
 
     def __init__(self, c=1.414, fpu=None, widening=None, selection='ucb1',
-                 transpositions=False, rng=None):
+                 transpositions=False, dedupe=True, tries=10, rng=None):
         if selection not in ('ucb1', 'factored'):
             raise ValueError(f"unknown selection: {selection}")
         self.c = c
@@ -320,25 +339,42 @@ class SearchPolicy:
         self.widening = widening
         self.selection = selection
         self.transpositions = transpositions
-        self.rng = rng if rng is not None else np.random.default_rng()
+        self.dedupe = dedupe
+        self.tries = tries
+        # Seeded from `random`, which is what the playouts draw from, so one
+        # random.seed() makes a whole search repeatable.
+        self.rng = rng if rng is not None else np.random.default_rng(random.getrandbits(64))
 
 
 def state_key(state):
-    """What makes two snapshots the same position, for a transposition
-    table. The grid alone: max_int is computed from it, and the objects
-    describe it."""
-    return state['grid'].tobytes()
+    """What makes two snapshots the same position: the grid, and where its
+    objects are and what they look like.
+
+    Not the grid alone. A transform moves the objects it names and nothing
+    segments the grid again afterwards, so an object pushed under another
+    one leaves a grid that says nothing of where it went, and the next
+    action on it goes somewhere else. max_int follows from the grid.
+    prev_action is left out: it only decides a repetition penalty.
+    """
+    grid = state['grid']
+    objects = tuple((obj.coords, obj.color_numbers, obj.color_structure.tobytes())
+                    for obj in state.get('objects') or ())
+    return grid.shape, grid.tobytes(), objects
 
 
 def _stats(node, table):
     """(visits, total_reward) for `node`, shared across every node holding
-    the same grid when a transposition table is in play."""
+    the same position when a transposition table is in play.
+
+    The table holds what was collected *after* the position, since the step
+    into it pays differently from different parents; the node's own incoming
+    reward is put back here."""
     if table is None:
         return node.visits, node.total_reward
     entry = table.get(state_key(node.state))
     if entry is None:
         return node.visits, node.total_reward
-    return entry[0], entry[1]
+    return entry[0], entry[1] + entry[0] * node.immediate_reward
 
 
 def widening_limit(visits, widening):
@@ -470,26 +506,40 @@ class MCTSNode:
         key = tuple(int(x) for x in action.reshape(-1))
         # Purely functional - never touches env_simulator.env.
         next_state, reward, done, truncated, info = env_simulator.simulate_step(self.state, action)
-        child = MCTSNode(next_state, action, self, reward,
-                         untried_actions=list(self.untried_actions)
-                         if self.untried_actions is not None else None)
+        # The child starts with no list, and builds the whole pool when it
+        # is first expanded. It used to be handed what its parent had not
+        # tried yet, so an action tried at the parent - and the action that
+        # made the child - could never follow it: after a then b, the tree
+        # held b, a and a, a nowhere.
+        child = MCTSNode(next_state, action, self, reward)
         child.is_terminal = done or truncated
         self.children[key] = child
         return child
 
-    def expand(self, env_simulator):
-        """Expand node by adding a new child using environment simulator"""
+    def expand(self, env_simulator, seen=None, tries=1):
+        """Expand node by adding a new child using environment simulator.
+
+        `seen` holds the state_key of every position in the tree. An action
+        that lands on one of them is dropped and the next is taken, up to
+        `tries` of them; None is returned when none led anywhere new. A
+        child that ends the episode is kept whatever its position: a submit
+        leaves the grid as it was, and its reward is the point of it.
+        """
         if self.untried_actions is None:
             self.untried_actions = list(env_simulator.all_actions)
 
-        if not self.untried_actions:
-            return None
-        action = np.array(self.untried_actions.pop(0))
-
-        # Each child gets its own copy of the remaining actions: sharing
-        # self.untried_actions between parent and child meant popping from
-        # one silently drained the other's list too.
-        return self.expand_action(env_simulator, action)
+        for _ in range(tries):
+            if not self.untried_actions:
+                return None
+            child = self.expand_action(env_simulator, self.untried_actions.pop(0))
+            if seen is None or child.is_terminal:
+                return child
+            position = state_key(child.state)
+            if position not in seen:
+                seen.add(position)
+                return child
+            del self.children[tuple(int(x) for x in child.action.reshape(-1))]
+        return None
 
     def action_path(self):
         """The actions from the root down to this node, in order."""
@@ -534,6 +584,12 @@ class MCTSNode:
     def backpropagate(self, reward, table=None):
         """Backpropagate reward up the tree.
 
+        `reward` is what this node was worth: the step into it and whatever
+        followed. Each ancestor is worth that plus the step into itself, so
+        the reward grows on the way up. It used to be passed up unchanged,
+        and a first step that did half the work was credited with none of
+        it once the search looked past it.
+
         Iterative rather than recursive: a tree that descends now reaches
         the episode cap, and a rollout of 25 real steps stacks that many
         searches' worth of depth behind it.
@@ -551,10 +607,10 @@ class MCTSNode:
             if table is not None:
                 entry = table.get(state_key(node.state))
                 if entry is None:
-                    table[state_key(node.state)] = [1, reward]
+                    table[state_key(node.state)] = [1, reward - node.immediate_reward]
                 else:
                     entry[0] += 1
-                    entry[1] += reward
+                    entry[1] += reward - node.immediate_reward
             parent = node.parent
             if (parent is not None and parent._component_visits is not None
                     and node.action is not None):
@@ -562,6 +618,8 @@ class MCTSNode:
                 for index, value in enumerate(values):
                     parent._component_visits[index][int(value)] += 1
                     parent._component_reward[index][int(value)] += reward
+            if parent is not None:
+                reward += parent.immediate_reward
             node = parent
 
 class PlayoutPolicy:
@@ -895,9 +953,20 @@ class MCTS:
         self.all_actions = [tuple(action) for action in
                             (actions if actions is not None else enumerate_actions(env))]
 
-    def descend(self, root):
+    def shuffled_pool(self):
+        """Every action, in an order of its own.
+
+        The pool arrives in itertools.product order - every object pair of
+        transform 0, then transform 1 - and a search takes a prefix of it: 50
+        iterations over a pool of 972 tried the first transform or two and
+        no other.
+        """
+        return [self.all_actions[i] for i in self.policy.rng.permutation(len(self.all_actions))]
+
+    def descend(self, root, seen=None):
         """One iteration's walk from the root to the node it will play out
-        from, expanding at most one new child on the way."""
+        from, expanding at most one new child on the way. `seen` is the set
+        of positions the tree holds (see MCTSNode.expand)."""
         node = root
         table = self.transposition_table
         for _ in range(self.max_tree_depth):
@@ -915,9 +984,10 @@ class MCTS:
                     return node.expand_action(self.env_simulator, action)
                 node = child
                 continue
-            node.is_fully_expanded(self.env_simulator)  # builds untried_actions
+            if node.untried_actions is None:
+                node.untried_actions = self.shuffled_pool()
             if node.should_expand(self.policy):
-                return node.expand(self.env_simulator) or node
+                return node.expand(self.env_simulator, seen, self.policy.tries) or node
             child = node.select_child(self.policy.c, self.policy.fpu, table)
             if child is None:
                 break
@@ -928,16 +998,11 @@ class MCTS:
         """Perform MCTS search from an initial state snapshot (see
         EnvironmentSimulator/ARCGridWorld.simulate_action) - never mutates
         the real environment."""
-        root = MCTSNode(initial_state, untried_actions=copy(self.all_actions))
-        if self.policy.widening is not None:
-            # The pool arrives in itertools.product order - every object
-            # pair of transform 0, then transform 1 - and widening only ever
-            # takes a prefix of it. A prefix of that order is one transform,
-            # not a sample of the vocabulary.
-            self.policy.rng.shuffle(root.untried_actions)
+        root = MCTSNode(initial_state, untried_actions=self.shuffled_pool())
+        seen = {state_key(initial_state)} if self.policy.dedupe else None
 
         for iteration in range(self.max_iterations):
-            node = self.descend(root)
+            node = self.descend(root, seen)
 
             # A node can already be sitting on the answer - selection and
             # expansion reach states in their own right, and a task solved
@@ -1197,6 +1262,7 @@ def rollout_preparation(env,
                         keep_fraction: float = 0.5,
                         min_pool: int = 4,
                         c: float = 1.414,
+                        policy: "SearchPolicy" = None,
                        ) -> List[Dict[str, Any]]:
     """Search a task's action space and return the rollouts worth reading.
 
@@ -1225,6 +1291,8 @@ def rollout_preparation(env,
             reward of the rollouts an action appeared in
         min_pool: never prune below this many actions - a pool of one makes
             every rollout identical and the round pointless
+        c: UCB1's exploration constant, when there is no policy to carry it
+        policy: how the tree spends its iterations - see SearchPolicy
 
     Returns:
         The selected rollouts from every round, best first
@@ -1254,7 +1322,7 @@ def rollout_preparation(env,
                                                n_initial_rollouts)
         elif method == "mcts":
             rollouts = collect_mcts_rollouts(env, n_initial_rollouts, mcts_iterations,
-                                             actions=pool, c=c)
+                                             actions=pool, c=c, policy=policy)
         else:
             raise ValueError(f"Unknown method: {method}")
         collected.extend(rollouts)

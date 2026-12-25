@@ -14,6 +14,7 @@ permanently corrupted the objects the real rollout depends on.
 from __future__ import annotations
 
 import collections
+import random
 from copy import deepcopy
 
 import numpy as np
@@ -445,9 +446,6 @@ class TestCapturingASolutionAPlayoutFound:
         assert solved[0]["actions"][-1][0] == 0, "the trace should end on submit"
 
     def test_an_action_path_walks_back_to_the_root(self, arc_task):
-        # Two transforms, not _solving_env's one: a child inherits the
-        # actions left after its parent popped one, so a single-action pool
-        # leaves nothing to expand a grandchild from.
         env = ARCGridWorld(max_episode_len=4,
                            feasible_actions={0: "submit", 1: "rotate90", 2: "rotate180"})
         env.set_subtask(arc_task.subtasks[0])
@@ -1074,16 +1072,19 @@ class TestProgressiveWidening:
     def test_the_tree_gets_deeper_than_the_plain_one(self, wide_env):
         """Measured, not assumed: on a pool larger than the budget the plain
         search cannot leave the root at all."""
+        # Without dedupe, which goes through several actions an iteration
+        # and so may exhaust the pool of a budget half its size.
         budget = len(mcts.enumerate_actions(wide_env)) // 2
 
         def depth(root):
             return 0 if not root.children else 1 + max(
                 depth(child) for child in root.children.values())
 
-        plain = mcts.MCTS(wide_env, max_iterations=budget)
+        plain = mcts.MCTS(wide_env, max_iterations=budget,
+                          policy=mcts.SearchPolicy(dedupe=False))
         widened = mcts.MCTS(wide_env, max_iterations=budget,
                             policy=mcts.SearchPolicy(
-                                fpu=0.0, widening=(2.0, 0.5),
+                                fpu=0.0, widening=(2.0, 0.5), dedupe=False,
                                 rng=np.random.default_rng(0)))
         state = mcts.env_state_snapshot(wide_env)
 
@@ -1094,7 +1095,7 @@ class TestProgressiveWidening:
         """A bounded prefix of itertools.product order is every object pair
         of one transform, not a sample of the vocabulary."""
         tree = mcts.MCTS(wide_env, max_iterations=12,
-                         policy=mcts.SearchPolicy(widening=(2.0, 0.5),
+                         policy=mcts.SearchPolicy(widening=(2.0, 0.5), dedupe=False,
                                                   rng=np.random.default_rng(0)))
         root = tree.search(mcts.env_state_snapshot(wide_env))
 
@@ -1206,7 +1207,7 @@ class TestFactoredSelection:
 class TestTranspositions:
     """Two action sequences ending on the same grid are the same position."""
 
-    def test_the_key_is_the_grid(self):
+    def test_the_key_tells_grids_apart(self):
         first = {'grid': np.array([[1, 2], [3, 4]]), 'max_int': 7}
         same = {'grid': np.array([[1, 2], [3, 4]]), 'max_int': 7}
         other = {'grid': np.array([[1, 2], [3, 5]]), 'max_int': 7}
@@ -1277,6 +1278,107 @@ class TestTranspositions:
         tree.search(mcts.env_state_snapshot(wide_env))
         assert tree.transposition_table
         assert sum(entry[0] for entry in tree.transposition_table.values()) >= 30
+
+
+class TestWhatTheTreeSpendsItsIterationsOn:
+    """The default search: 50 iterations over a pool of hundreds. It used to
+    try the pool's first 50 actions in product order, keep the ones that did
+    nothing, and leave a child without the actions its parent had tried."""
+
+    def test_the_first_actions_tried_are_not_the_pools_first(self, wide_env):
+        random.seed(0)
+        tree = mcts.MCTS(wide_env, max_iterations=12, policy=mcts.SearchPolicy(dedupe=False))
+        root = tree.search(mcts.env_state_snapshot(wide_env))
+
+        pool = [tuple(action) for action in tree.all_actions]
+        assert set(root.children) != set(pool[:12])
+        assert len({action[0] for action in root.children}) > 1, "one transform is not a sample"
+
+    def test_one_seed_repeats_a_search(self, wide_env):
+        def tried():
+            random.seed(5)
+            return list(mcts.MCTS(wide_env, max_iterations=8, playout="weighted").search(
+                mcts.env_state_snapshot(wide_env)).children)
+
+        assert tried() == tried()
+
+    def test_an_action_tried_at_the_parent_can_follow_a_child(self, env):
+        """After a then b at the root, both a-then-a and b-then-a are in reach."""
+        simulator = mcts.EnvironmentSimulator(env)
+        root = mcts.MCTSNode(state=mcts.env_state_snapshot(env))
+        pool = {tuple(action) for action in simulator.all_actions}
+        while root.untried_actions is None or root.untried_actions:
+            root.expand(simulator)
+        for child in list(root.children.values()):
+            while child.untried_actions is None or child.untried_actions:
+                child.expand(simulator)
+            assert set(child.children) == pool
+
+    def test_an_action_that_does_nothing_is_not_kept(self, wide_env):
+        start = mcts.env_state_snapshot(wide_env)
+        random.seed(0)
+        root = mcts.MCTS(wide_env, max_iterations=40).search(start)
+
+        positions = []
+
+        def walk(node):
+            positions.append(mcts.state_key(node.state))
+            for child in node.children.values():
+                walk(child)
+
+        walk(root)
+        assert len(positions) > 1
+        assert len(positions) == len(set(positions)), "a position is in the tree twice"
+
+    def test_a_node_whose_actions_lead_nowhere_new_is_played_out_itself(self, env):
+        """The seen set holds everything one step away, so nothing can be added."""
+        search = mcts.MCTS(env, max_iterations=1)
+        root = mcts.MCTSNode(state=mcts.env_state_snapshot(env))
+        seen = {mcts.state_key(root.state)}
+        for action in search.all_actions:
+            seen.add(mcts.state_key(search.env_simulator.simulate_step(root.state, np.array(action))[0]))
+
+        assert search.descend(root, seen) is root
+        assert root.children == {}
+
+    def test_a_submit_is_kept_though_it_leaves_the_grid(self, wide_env):
+        submit = [mcts.submit_index(wide_env), 0, 0]
+        search = mcts.MCTS(wide_env, max_iterations=1, actions=[submit])
+        root = search.search(mcts.env_state_snapshot(wide_env))
+        assert list(root.children) == [tuple(submit)]
+
+    def test_an_object_out_of_sight_is_another_position(self, wide_env):
+        """The transforms move objects and nothing finds them again in the
+        grid, so two equal grids with the objects elsewhere go on differently."""
+        here, there = mcts.env_state_snapshot(wide_env), mcts.env_state_snapshot(wide_env)
+        assert mcts.state_key(here) == mcts.state_key(there)
+        moved = there['objects'][0]
+        moved.coords = tuple((i + 1, j) for i, j in moved.coords)
+        assert mcts.state_key(here) != mcts.state_key(there)
+
+    def test_a_first_step_is_credited_with_its_own_reward(self):
+        """The path pays 4 on its first step, 1 on its second and 2 after
+        that. The first step is worth all 7, the second 3."""
+        state = {'grid': np.zeros((1, 1), dtype=int)}
+        root = mcts.MCTSNode(state=state)
+        first = mcts.MCTSNode(state=state, action=np.array([0]), parent=root, reward=4.0)
+        second = mcts.MCTSNode(state=state, action=np.array([1]), parent=first, reward=1.0)
+
+        second.backpropagate(1.0 + 2.0)
+
+        assert (second.total_reward, first.total_reward, root.total_reward) == (3.0, 7.0, 7.0)
+
+    def test_a_shared_position_is_worth_the_same_whatever_led_to_it(self):
+        """Only what follows a position is shared; the step into it is each
+        node's own."""
+        state = {'grid': np.zeros((1, 1), dtype=int)}
+        table = {}
+        cheap = mcts.MCTSNode(state=state, reward=0.0)
+        dear = mcts.MCTSNode(state=state, reward=-2.0)
+        cheap.backpropagate(0.0 + 5.0, table)
+
+        assert mcts._stats(cheap, table) == (1, 5.0)
+        assert mcts._stats(dear, table) == (1, 3.0)
 
 
 def test_backpropagation_does_not_recurse(env):

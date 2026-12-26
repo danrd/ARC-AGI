@@ -59,6 +59,7 @@ nothing.
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
+| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`). No search or policy in the repository uses it yet |
 | the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
@@ -195,6 +196,12 @@ Around that rule there are options, each off by default and each leaving the rul
   to the task (a median of 3), and `MAX_OBJECTS = 16` when nothing does. A
   slot beyond the objects a grid actually has is a legal action that does
   nothing.
+  `rl/program_env.py` is the exception: its action is `(name, cut, selector,
+  selector)`, the same words for every grid of the task.
+- **Turning an object of even size moves it.** `rotate90`, `fliplr` and
+  `flipud` turn about the centre cell, and an even side has none, so in
+  `ARCGridWorld` the object also shifts by one, or is not turned at the
+  grid's edge. `ProgramEnv` turns it in its box.
 - **Colours and directions are baked into action names.** `red_recolor` is
   "recolor to colour 2"; the vocabulary is generated per colour and per
   direction, so its size depends on which colours you build it with -
@@ -239,21 +246,21 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
-  rl["rl (20)"]
+  rl["rl (22)"]
   scripts["scripts (25)"]
   subsymbolic["subsymbolic (15)"]
-  symbolic["symbolic (16)"]
-  tests["tests (103)"]
+  symbolic["symbolic (17)"]
+  tests["tests (104)"]
   utils["utils (3)"]
-  tests -->|114| rl
+  tests -->|116| rl
   tests -->|48| subsymbolic
+  tests -->|44| symbolic
   tests -->|43| orchestration
-  tests -->|42| symbolic
   orchestration -->|32| subsymbolic
   tests -->|23| data
+  rl -->|18| symbolic
   scripts -->|17| rl
-  rl -->|13| symbolic
-  rl -->|11| data
+  rl -->|13| data
   scripts -->|10| data
   tests -->|10| scripts
   scripts -->|9| symbolic
@@ -279,7 +286,7 @@ graph TD
 | module | imported by |
 | --- | ---: |
 | `data.configs.agents_config` | 6 |
-| `data.configs.env_configs` | 15 |
+| `data.configs.env_configs` | 17 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
 | `data.datasets.splits` | 10 |
@@ -305,12 +312,12 @@ graph TD
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
-| `rl.action_structure` | 4 |
+| `rl.action_structure` | 5 |
 | `rl.arc_env` | 15 |
 | `rl.arc_hp_search` | 1 |
 | `rl.arc_task` | 46 |
 | `rl.arc_transformators` | 5 |
-| `rl.arc_world` | 3 |
+| `rl.arc_world` | 4 |
 | `rl.callbacks` | 3 |
 | `rl.coordinate_search` | 4 |
 | `rl.evaluation` | 5 |
@@ -319,9 +326,11 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
+| `rl.program_env` | 1 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
-| `rl.search_hints` | 17 |
+| `rl.search_hints` | 18 |
+| `rl.strokes` | 2 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
 | `scripts.check_invariants` | 0 |
@@ -364,17 +373,18 @@ graph TD
 | `subsymbolic.subsymbolic_module` | 7 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
-| `symbolic.cell_features` | 4 |
+| `symbolic.cell_features` | 5 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 1 |
 | `symbolic.invariants` | 5 |
-| `symbolic.objects_analysis` | 19 |
-| `symbolic.patterns` | 6 |
+| `symbolic.objects_analysis` | 21 |
+| `symbolic.patterns` | 7 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.summaries` | 11 |
+| `symbolic.selectors` | 3 |
+| `symbolic.summaries` | 13 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
 | `symbolic.utils` | 11 |
@@ -383,11 +393,11 @@ graph TD
 
 Packages that import each other:
 
-- `data` -> `rl` (3) against `rl` -> `data` (11):
+- `data` -> `rl` (3) against `rl` -> `data` (13):
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (13):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (18):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

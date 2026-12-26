@@ -9,7 +9,7 @@ import pytest
 
 from rl.mcts import SearchPolicy
 from rl.program_env import Action, ProgramEnv, position_key
-from rl.program_search import NameRecord, ProgramNode, answers, beam_search, mcts_search
+from rl.program_search import NameRecord, ProgramNode, answers, beam_search, family_of, mcts_search
 
 
 def grid(*rows):
@@ -125,6 +125,37 @@ class TestNameRecord:
             names.record("good", 0.3)
             names.record("bad", -0.8)
         assert names.score("good") > names.score("bad") >= 0
+
+    def test_family_of_groups_colours_and_directions_but_separates_stroke_shapes(self):
+        assert family_of("red_recolor") == family_of("blue_recolor") == "recolor"
+        assert family_of("directed_gravity_N") == family_of("directed_gravity_SE") == "directed_gravity"
+        assert family_of("red_stroke_box_behind") == family_of("own_stroke_box") == "stroke_box"
+        assert family_of("red_stroke_box") != family_of("red_stroke_ring")
+
+    def test_an_untried_small_family_beats_untried_names_in_a_large_tried_family(self):
+        names = NameRecord()
+        rng = np.random.default_rng(0)
+        names.record("red_emission_with_blue_object_recolor_N", 0.0)
+        by_family = {
+            "emission_with_object_recolor": [
+                "red_emission_with_blue_object_recolor_S",
+                "green_emission_with_blue_object_recolor_E",
+            ],
+            "directed_gravity": ["directed_gravity_N"],
+        }
+        assert names.pick(by_family, rng) == "directed_gravity_N"
+
+    def test_a_helpful_family_is_exploited_over_a_huge_unhelpful_one(self):
+        names = NameRecord()
+        rng = np.random.default_rng(0)
+        for _ in range(3):
+            names.record("red_recolor", 0.5)
+            names.record("red_emission_with_blue_object_recolor_N", 0.0)
+        by_family = {
+            "recolor": ["blue_recolor", "red_recolor"],
+            "emission_with_object_recolor": [f"red_emission_with_blue_object_recolor_{d}" for d in ("S", "E", "W")],
+        }
+        assert names.pick(by_family, rng) == "blue_recolor"
 
 
 class TestAnswers:

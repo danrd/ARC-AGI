@@ -312,7 +312,7 @@ graph TD
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
-| `rl.action_structure` | 5 |
+| `rl.action_structure` | 6 |
 | `rl.arc_env` | 15 |
 | `rl.arc_hp_search` | 1 |
 | `rl.arc_task` | 46 |
@@ -331,7 +331,7 @@ graph TD
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 18 |
-| `rl.strokes` | 2 |
+| `rl.strokes` | 3 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
 | `scripts.check_invariants` | 0 |

@@ -21,8 +21,21 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from rl.action_structure import parse_name
 from rl.mcts import SearchPolicy, widening_limit
 from rl.program_env import Action, Position, ProgramEnv, position_key
+from rl.strokes import parse_stroke
+
+
+def family_of(name: str) -> str:
+    """The action family of a vocabulary name: `stroke_<shape>` for strokes,
+    or the colour/direction-free transform type (`parse_name`) for object
+    transforms. Keeps large combinatorial families (colour x colour x direction)
+    from starving small ones in UCB1 exploration."""
+    stroke = parse_stroke(name)
+    if stroke is not None:
+        return f"stroke_{stroke.shape}"
+    return parse_name(name)[0]
 
 
 @dataclass
@@ -96,24 +109,32 @@ def beam_search(env: ProgramEnv, steps: int, width: int = 12, rng=None) -> Found
 
 
 class NameRecord:
-    """Which transforms and strokes have been bringing the grids closer, over
-    the whole search.
+    """Which transform/stroke families and names have been bringing the grids
+    closer, over the whole search.
 
     The words after the name - which objects - are far more numerous and
     mean something else in every position, so a step tried once says little
-    about its own future and something about its name's. Chosen by UCB1, so
-    every name has its turn before any has a second.
+    about its own future and something about its family and name's. Chosen
+    hierarchically by UCB1 (`family -> name`), so every action family has its
+    turn before combinatorial families (colour x colour x direction, hundreds
+    of names each) take the whole budget.
     """
 
     def __init__(self, c: float = 0.1):
         self.c = c
         self.tried: Counter = Counter()
         self.gain: Counter = Counter()
+        self.family_tried: Counter = Counter()
+        self.family_gain: Counter = Counter()
         self.total = 0
 
     def record(self, name: str, gain: float):
+        positive = max(gain, 0.0)
+        family = family_of(name)
         self.tried[name] += 1
-        self.gain[name] += max(gain, 0.0)
+        self.gain[name] += positive
+        self.family_tried[family] += 1
+        self.family_gain[family] += positive
         self.total += 1
 
     def score(self, name: str) -> float:
@@ -121,6 +142,22 @@ class NameRecord:
         if not tried:
             return math.inf
         return self.gain[name] / tried + self.c * math.sqrt(math.log(self.total) / tried)
+
+    def family_score(self, family: str) -> float:
+        tried = self.family_tried[family]
+        if not tried:
+            return math.inf
+        return self.family_gain[family] / tried + self.c * math.sqrt(math.log(self.total) / tried)
+
+    def pick(self, by_family: Dict[str, List[str]], rng) -> str:
+        """Pick a family by `family_score`, then an open name inside it by
+        `score`, breaking ties uniformly."""
+        families = list(by_family)
+        f_scores = np.array([self.family_score(f) for f in families])
+        family = families[int(rng.choice(np.flatnonzero(f_scores == f_scores.max())))]
+        candidates = by_family[family]
+        n_scores = np.array([self.score(n) for n in candidates])
+        return candidates[int(rng.choice(np.flatnonzero(n_scores == n_scores.max())))]
 
 
 class ProgramNode:
@@ -144,14 +181,26 @@ class ProgramNode:
         #: A name's list is made when the name is first taken: there are
         #: hundreds of names, and most nodes are visited a few times.
         self._left: Optional[Dict[str, Optional[List[tuple]]]] = None
+        self._by_family: Dict[str, List[str]] = {}
         self._wordings: Tuple[List[tuple], List[tuple]] = ([], [])
 
-    def names_left(self, env: ProgramEnv) -> List[str]:
-        """The names with something left to try from here."""
+    def _init_left(self, env: ProgramEnv):
         if self._left is None:
             self._wordings = env.wordings(self.position)
             self._left = {name: None for name in env.names if self._wordings[env.takes_two(name)]}
+            self._by_family = {}
+            for name in self._left:
+                self._by_family.setdefault(family_of(name), []).append(name)
+
+    def names_left(self, env: ProgramEnv) -> List[str]:
+        """The names with something left to try from here."""
+        self._init_left(env)
         return list(self._left)
+
+    def families_left(self, env: ProgramEnv) -> Dict[str, List[str]]:
+        """Open names grouped by `family_of(name)`."""
+        self._init_left(env)
+        return self._by_family
 
     def take(self, env: ProgramEnv, name: str, rng) -> Action:
         """A step under this name that was not taken before."""
@@ -162,6 +211,11 @@ class ProgramNode:
         words = left.pop()
         if not left:
             del self._left[name]
+            fam = family_of(name)
+            group = self._by_family[fam]
+            group.remove(name)
+            if not group:
+                del self._by_family[fam]
         return Action(name, *words)
 
     def path(self) -> List[Tuple[Position, Action]]:
@@ -221,11 +275,10 @@ def mcts_search(env: ProgramEnv, steps: int, policy: Optional[SearchPolicy] = No
 
 def _expand(search: _Search, node: ProgramNode, names: NameRecord, tries: int, rng) -> Optional[ProgramNode]:
     for _ in range(tries):
-        open_names = node.names_left(search.env)
-        if not open_names or search.over:
+        by_family = node.families_left(search.env)
+        if not by_family or search.over:
             return None
-        scores = np.array([names.score(name) for name in open_names])
-        name = open_names[int(rng.choice(np.flatnonzero(scores == scores.max())))]
+        name = names.pick(by_family, rng)
         action = node.take(search.env, name, rng)
         after = search.try_step(node.path(), node.position, action)
         names.record(name, 0.0 if after is None else after[1] - node.value)

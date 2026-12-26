@@ -1,0 +1,143 @@
+"""The searches for one program over all pairs (rl/program_search.py), on
+tasks made up for the tests."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from rl.mcts import SearchPolicy
+from rl.program_env import Action, ProgramEnv, position_key
+from rl.program_search import NameRecord, ProgramNode, answers, beam_search, mcts_search
+
+
+def grid(*rows):
+    return np.array([[int(cell) for cell in row] for row in rows])
+
+
+INPUTS = [grid("0000000", "0110000", "0110030", "0000000"), grid("40000", "00000", "00555")]
+NAMES = ["red_recolor", "green_recolor", "blue_stroke_ring_behind", "own_stroke_up", "own_stroke_box",
+         "flipud", "shift_object_N", "swap"]
+
+
+def task(*program, names=NAMES, max_steps=3):
+    """An env whose answers are what this program makes of the inputs."""
+    writer = ProgramEnv([(inp, inp) for inp in INPUTS], names=names)
+    return ProgramEnv([(inp, writer.run(program, inp)) for inp in INPUTS], names=names, max_steps=max_steps)
+
+
+RECOLOR = Action("red_recolor", 1, "largest")
+TWO_STEPS = (RECOLOR, Action("blue_stroke_ring_behind", 1, "smallest"))
+
+SEARCHES = pytest.mark.parametrize("search", [beam_search, mcts_search])
+
+
+@SEARCHES
+class TestBoth:
+    @pytest.mark.parametrize("program", [(RECOLOR,), TWO_STEPS])
+    def test_find_a_program_that_closes_every_pair(self, search, program):
+        env = task(*program)
+        found = search(env, 3000, rng=np.random.default_rng(0))
+        assert found.solved and found.closeness == 1.0
+        position = env.start()
+        for before, action in found.path:
+            assert position_key(before) == position_key(position)
+            position = env.apply(position, action)
+        assert env.solved(position)
+
+    def test_stop_at_the_budget(self, search):
+        env = task(*TWO_STEPS)
+        applied = []
+        apply = env.apply
+        env.apply = lambda *step: applied.append(step) or apply(*step)
+        found = search(env, 5, rng=np.random.default_rng(0))
+        assert found.steps == len(applied) == 5
+
+    def test_one_seed_is_one_search(self, search):
+        env = task(*TWO_STEPS)
+        first, second = (search(env, 300, rng=np.random.default_rng(3)) for _ in range(2))
+        assert first.program == second.program and first.steps == second.steps
+
+    def test_stop_when_nothing_is_left_to_try(self, search):
+        env = task(RECOLOR, names=["red_recolor", "green_recolor"], max_steps=1)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        found = search(env, 10_000, rng=np.random.default_rng(0))
+        assert not found.solved and found.steps < 100
+
+    def test_no_program_is_longer_than_the_env_allows(self, search):
+        env = task(*TWO_STEPS, max_steps=1)
+        found = search(env, 10_000, rng=np.random.default_rng(0))
+        assert not found.solved and len(found.path) <= 1
+
+    def test_pairs_closed_already_need_no_steps(self, search):
+        found = search(task(), 10)
+        assert found.solved and found.program == [] and found.steps == 0
+
+
+class TestTheTree:
+    def test_a_branch_is_worth_its_best_line(self):
+        root = ProgramNode((), 0.0)
+        child = ProgramNode((), 0.2, parent=root)
+        root.children.append(child)
+        child.update()
+        ProgramNode((), 0.9, parent=child).update()
+        ProgramNode((), -1.0, parent=child).update()
+        assert (child.best, child.visits, root.visits) == (0.9, 3, 3)
+
+    def test_it_goes_down_before_the_root_is_used_up(self):
+        env = task(*TWO_STEPS)
+        depths = set()
+        apply = env.apply
+        start = position_key(env.start())
+        env.apply = lambda position, action: depths.add(position_key(position) == start) or apply(position, action)
+        wide = len(list(env.choices(env.start())))
+        mcts_search(env, wide, SearchPolicy(widening=(2.0, 0.5)), rng=np.random.default_rng(0))
+        assert depths == {True, False}
+
+    def test_without_widening_the_root_comes_first(self):
+        env = task(*TWO_STEPS)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        start = position_key(env.start())
+        apply = env.apply
+        env.apply = lambda position, action: (position_key(position) == start or pytest.fail("went down")) \
+            and apply(position, action)
+        wide = len(list(env.choices(env.start())))
+        mcts_search(env, wide, SearchPolicy(widening=None), rng=np.random.default_rng(0))
+
+    def test_every_step_of_a_node_is_taken_once(self):
+        env = task(*TWO_STEPS)
+        node, rng, taken = ProgramNode(env.start(), 0.0), np.random.default_rng(0), []
+        while names := node.names_left(env):
+            taken.append(node.take(env, names[0], rng))
+        assert sorted(taken, key=str) == sorted(env.choices(env.start()), key=str)
+
+
+class TestNameRecord:
+    def test_a_name_never_tried_comes_first(self):
+        names = NameRecord()
+        names.record("good", 0.9)
+        assert names.score("new") == math.inf > names.score("good")
+
+    def test_a_name_that_helped_beats_one_that_did_not(self):
+        names = NameRecord()
+        for _ in range(5):
+            names.record("good", 0.3)
+            names.record("bad", -0.8)
+        assert names.score("good") > names.score("bad") >= 0
+
+
+class TestAnswers:
+    def test_wordings_that_part_give_an_answer_each(self):
+        env = task(RECOLOR)
+        path = [(env.start(), RECOLOR)]
+        # The largest object is also the lowest or the widest of the training
+        # grids' words; here they are three different objects.
+        given = answers(env, path, grid("0000400", "1100000", "1100000", "0000000", "0000030"))
+        assert any(np.array_equal(answer, grid("0000400", "2200000", "2200000", "0000000", "0000030"))
+                   for answer in given)
+        assert len({answer.tobytes() for answer in given}) == len(given)
+
+    def test_nothing_to_say_is_no_answer(self):
+        env = task(RECOLOR)
+        assert answers(env, [(env.start(), RECOLOR)], np.zeros((3, 3), dtype=int)) == []

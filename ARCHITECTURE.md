@@ -59,7 +59,7 @@ nothing.
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
-| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`). No search or policy in the repository uses it yet |
+| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`). Searched by `rl/program_search.py`: `mcts_search`, and `beam_search` to compare it with. No policy is trained on it yet |
 | the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
@@ -246,13 +246,13 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
-  rl["rl (22)"]
+  rl["rl (23)"]
   scripts["scripts (25)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (104)"]
+  tests["tests (105)"]
   utils["utils (3)"]
-  tests -->|116| rl
+  tests -->|120| rl
   tests -->|48| subsymbolic
   tests -->|44| symbolic
   tests -->|43| orchestration
@@ -317,16 +317,17 @@ graph TD
 | `rl.arc_hp_search` | 1 |
 | `rl.arc_task` | 46 |
 | `rl.arc_transformators` | 5 |
-| `rl.arc_world` | 4 |
+| `rl.arc_world` | 5 |
 | `rl.callbacks` | 3 |
 | `rl.coordinate_search` | 4 |
 | `rl.evaluation` | 5 |
 | `rl.features` | 10 |
-| `rl.mcts` | 8 |
+| `rl.mcts` | 10 |
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 1 |
+| `rl.program_env` | 3 |
+| `rl.program_search` | 1 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 18 |

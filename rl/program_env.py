@@ -70,6 +70,10 @@ def turned(grid, obj, turn, background: int) -> Optional[np.ndarray]:
     return after
 
 
+def _not_measured(*_):
+    """In place of GridObject.reinit_obj, see ProgramEnv._transformed."""
+
+
 class Action(NamedTuple):
     """One step of a program. `second` matters only to a transform of two
     objects, and is None otherwise."""
@@ -243,6 +247,12 @@ class ProgramEnv(gymnasium.Env):
         objects = list(objects)
         for i in touched:
             objects[i] = objects[i].__deepcopy__()
+            if transform.startswith("emission") and not reaches_others:
+                # A ray ends by measuring its object anew, ray and all, for
+                # an env that goes on with that object. Here the grid is cut
+                # again and nothing reads it, and it was most of a search's
+                # time.
+                objects[i].reinit_obj = _not_measured
         cells = Cell2Obj({cell: i for i, obj in enumerate(objects) for cell in obj.coords}) \
             if reaches_others else None
         grid = scene.grid
@@ -264,11 +274,12 @@ class ProgramEnv(gymnasium.Env):
                 found.setdefault(cells, []).append(selector)
         return found
 
-    def choices(self, position: Position) -> Iterator[Action]:
-        """Every different step that means something in all the grids, each
-        once: in most grids many words name the same objects, and trying
-        every word would be the same step over again. `synonyms` gives the
-        words that were left out."""
+    def wordings(self, position: Position) -> Tuple[List[tuple], List[tuple]]:
+        """What can follow a name here: (level, selector) for a step on one
+        object at a time, (level, selector, selector) for one on two. Each
+        meaning once - in most grids many words name the same objects, and
+        trying every word would be the same step over again. `synonyms`
+        gives the words that were left out."""
         ones: Dict[tuple, Tuple[int, str]] = {}
         twos: Dict[tuple, Tuple[int, str, str]] = {}
         for level in LEVELS:
@@ -280,8 +291,13 @@ class ProgramEnv(gymnasium.Env):
                     if any(len(set(a) | set(b)) < 2 for a, b in zip(cells, others)):
                         continue
                     twos.setdefault((cells, others), (level, words[0], more[0]))
+        return list(ones.values()), list(twos.values())
+
+    def choices(self, position: Position) -> Iterator[Action]:
+        """Every different step that means something in all the grids."""
+        ones, twos = self.wordings(position)
         for name in self.names:
-            for words in (twos if self._two[name] else ones).values():
+            for words in twos if self._two[name] else ones:
                 yield Action(name, *words)
 
     def synonyms(self, position: Position, action: Action) -> List[Action]:

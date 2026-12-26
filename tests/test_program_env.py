@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
+from rl.arc_world import World
 from rl.program_env import PAD, Action, ProgramEnv, Scene, position_key
 from rl.strokes import SHAPES, area, parse_stroke, stroke_names
 from symbolic.selectors import LEVELS, MAX_OBJECTS, SELECTOR_NAMES, SELECTORS, objects_of
@@ -211,6 +212,21 @@ class TestAProgram:
                     if after is not None:
                         assert all(scene.grid.shape == shape for scene in after)
                         assert all(0 <= scene.grid.min() and scene.grid.max() <= 9 for scene in after)
+
+    def test_a_ray_paints_what_it_does_in_the_other_env(self):
+        """ProgramEnv does not measure the object anew after a ray; World
+        on its own does, and the grids have to agree."""
+        rng = np.random.default_rng(1)
+        a_grid = rng.choice([0, 0, 0, 1, 2], size=(8, 9))
+        env = ProgramEnv([(a_grid, rng.choice([0, 1, 2], size=a_grid.shape))])
+        rays = [name for name in env.names if "emission" in name and "object_recolor" not in name]
+        world = World(objects=[], actions_dict=dict(enumerate(rays)))
+        assert len(rays) > 50
+        for index, name in enumerate(rays):
+            expected, objects = a_grid, objects_of(a_grid, 0, 2)
+            for obj in objects:
+                expected = world.step(*world.parse_action([index]), obj, obj, expected, objects, None)
+            assert np.array_equal(env.run([Action(name, 2, "all")], a_grid), expected), name
 
     def test_too_many_pairs_of_objects_are_refused_rather_than_cut_short(self):
         dots = np.zeros((9, 9), dtype=int)

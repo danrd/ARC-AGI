@@ -15,8 +15,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from data.configs.env_configs import COLORS_MAPPING
-from symbolic.objects_analysis import GridObject
-from symbolic.selectors import main_colour
+from symbolic.selectors import Piece
 
 SHAPES = ("box", "inside", "ring", "row", "column",
           "up", "down", "left", "right",
@@ -66,7 +65,7 @@ def _diagonal(mask, row, column, down, right):
         row, column = row + down, column + right
 
 
-def area(shape: str, obj: GridObject, others: Sequence[GridObject], grid_shape) -> np.ndarray:
+def area(shape: str, obj: Piece, others: Sequence[Piece], grid_shape) -> np.ndarray:
     """The cells of one stroke, as a mask. `others` are the objects selected
     along with `obj`, which only the two gap strokes look at."""
     mask = np.zeros(grid_shape, dtype=bool)
@@ -117,7 +116,7 @@ class Areas:
         self.grid_shape = grid_shape
         self._masks: Dict[tuple, list] = {}
 
-    def of(self, shape: str, level: int, picked: tuple, objects: Sequence[GridObject]) -> list:
+    def of(self, shape: str, level: int, picked: tuple, objects: Sequence[Piece]) -> list:
         key = (shape, level, picked)
         if key not in self._masks:
             chosen = [objects[i] for i in picked]
@@ -125,7 +124,7 @@ class Areas:
         return self._masks[key]
 
 
-def paint(grid, stroke: Stroke, objects: Sequence[GridObject], masks, background: int) -> np.ndarray:
+def paint(grid, stroke: Stroke, objects: Sequence[Piece], masks, background: int) -> np.ndarray:
     """A copy of `grid` with the stroke drawn from each object in turn.
 
     `behind` is read off the grid as it was before the step, so the order of
@@ -134,6 +133,6 @@ def paint(grid, stroke: Stroke, objects: Sequence[GridObject], masks, background
     painted = grid.copy()
     free = grid == background
     for obj, mask in zip(objects, masks):
-        colour = main_colour(obj, grid) if stroke.colour is None else stroke.colour
+        colour = obj.main_colour if stroke.colour is None else stroke.colour
         painted[mask & free if stroke.behind else mask] = colour
     return painted

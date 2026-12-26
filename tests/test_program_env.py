@@ -7,16 +7,17 @@ The tasks here are made up for the tests.
 from __future__ import annotations
 
 import random
+from copy import deepcopy
 
 import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
 from rl.arc_world import World
-from rl.program_env import PAD, Action, ProgramEnv, Scene, position_key
+from rl.program_env import MAX_APPLICATIONS, PAD, TURNS, Action, ProgramEnv, Scene, position_key
 from rl.strokes import SHAPES, area, parse_stroke, stroke_names
-from symbolic.selectors import LEVELS, MAX_OBJECTS, SELECTOR_NAMES, SELECTORS, objects_of
-from symbolic.summaries import GridSummary
+from symbolic.selectors import LEVELS, MAX_OBJECTS, SELECTOR_NAMES, SELECTORS, pieces_of
+from symbolic.summaries import Cell2Obj, GridSummary
 
 
 def grid(*rows):
@@ -35,7 +36,7 @@ PAIRS = [(BIG_AND_SMALL, np.where(BIG_AND_SMALL == 1, 2, BIG_AND_SMALL)),
 
 
 def picked(name, a_grid, level=2, background=0):
-    return SELECTORS[name](objects_of(a_grid, background, level))
+    return SELECTORS[name](pieces_of(a_grid, background, level))
 
 
 class TestObjects:
@@ -45,26 +46,43 @@ class TestObjects:
         for _ in range(20):
             a_grid = rng.choice([0, 0, 0, 1, 2], size=(6, 7))
             theirs = GridSummary(grid=a_grid, shape=a_grid.shape, levels=[level]).repr_levels[level].objects
-            ours = objects_of(a_grid, 0, level)
+            ours = pieces_of(a_grid, 0, level)
             assert {obj.coords for obj in ours} == {obj.coords for obj in theirs}
 
+    @pytest.mark.parametrize("background", [0, 1])
+    @pytest.mark.parametrize("level", LEVELS)
+    def test_a_piece_says_what_the_measured_object_does(self, level, background):
+        rng = np.random.default_rng(level)
+        for _ in range(30):
+            a_grid = rng.choice([0, 0, 1, 1, 1, 2], size=tuple(rng.integers(1, 9, size=2)))
+            for piece in pieces_of(a_grid, background, level):
+                whole = piece.measured("complex_0", a_grid, background)
+                assert piece.coords == whole.coords
+                assert piece.size == whole.size
+                assert piece.holes == len(whole.inner_holes)
+                assert piece.colours == tuple(sorted(whole.color_numbers))
+                assert (piece.min_i, piece.max_i, piece.min_j, piece.max_j) \
+                    == (whole.min_i, whole.max_i, whole.min_j, whole.max_j)
+                assert (piece.height, piece.width) == (whole.hor_size, whole.vert_size)
+                assert piece.main_colour == np.bincount([a_grid[cell] for cell in piece.coords]).argmax()
+
     def test_the_uncut_grid_is_one_object_background_and_all(self):
-        whole, = objects_of(BIG_AND_SMALL, 0, 0)
+        whole, = pieces_of(BIG_AND_SMALL, 0, 0)
         assert whole.size == BIG_AND_SMALL.size
 
     def test_cuts_that_agree_list_the_objects_alike(self):
         a_grid = grid("20001", "00000", "10002")
-        assert [o.coords for o in objects_of(a_grid, 0, 1)] == [o.coords for o in objects_of(a_grid, 0, 2)]
+        assert [o.coords for o in pieces_of(a_grid, 0, 1)] == [o.coords for o in pieces_of(a_grid, 0, 2)]
 
     def test_texture_is_no_objects(self):
         dots = np.zeros((20, 20), dtype=int)
         dots[::2, ::2] = 1
         assert dots.sum() > MAX_OBJECTS
-        assert objects_of(dots, 0, 1) == []
+        assert pieces_of(dots, 0, 1) == []
 
     def test_an_unknown_level_is_an_error(self):
         with pytest.raises(ValueError):
-            objects_of(BIG_AND_SMALL, 0, 3)
+            pieces_of(BIG_AND_SMALL, 0, 3)
 
 
 class TestSelectors:
@@ -122,12 +140,12 @@ class TestStrokes:
         ("inside", ["00000", "00000", "00000", "00000"])])
     def test_the_cells_of_each(self, shape, expected):
         a_grid = grid("00000", "01100", "01100", "00000")
-        obj, = objects_of(a_grid, 0, 1)
+        obj, = pieces_of(a_grid, 0, 1)
         assert np.array_equal(area(shape, obj, [obj], a_grid.shape), grid(*expected).astype(bool))
 
     def test_inside_is_the_box_without_its_edge(self):
         a_grid = grid("1111", "1001", "1111")
-        obj, = objects_of(a_grid, 0, 1)
+        obj, = pieces_of(a_grid, 0, 1)
         assert np.array_equal(area("inside", obj, [obj], a_grid.shape), grid("0000", "0110", "0000").astype(bool))
 
     def test_a_gap_is_what_lies_between(self):
@@ -189,17 +207,17 @@ class TestAProgram:
         env = ProgramEnv([(grid("00000", "00100", "00000"),) * 2], names=["own_stroke_up", "blue_stroke_box"])
         scene = env.apply(env.start(), Action("blue_stroke_box", 0, "all"))[0]
         assert scene.background == 0
-        assert len(scene.objects(1)) == 1
+        assert len(scene.pieces(1)) == 1
 
     def test_applying_changes_nothing_it_was_given(self):
         env = ProgramEnv(PAIRS, max_steps=3)
         start = env.start()
         rng = random.Random(0)
-        coords = [[obj.coords for obj in scene.objects(1)] for scene in start]
+        coords = [[obj.coords for obj in scene.pieces(1)] for scene in start]
         for name in env.names:
             env.apply(start, Action(name, 1, rng.choice(["all", "largest"]), "smallest"))
         assert position_key(start) == position_key(env.start())
-        assert [[obj.coords for obj in scene.objects(1)] for scene in start] == coords
+        assert [[obj.coords for obj in scene.pieces(1)] for scene in start] == coords
 
     def test_the_whole_vocabulary_runs_on_any_grid(self):
         rng = np.random.default_rng(0)
@@ -213,20 +231,35 @@ class TestAProgram:
                         assert all(scene.grid.shape == shape for scene in after)
                         assert all(0 <= scene.grid.min() and scene.grid.max() <= 9 for scene in after)
 
-    def test_a_ray_paints_what_it_does_in_the_other_env(self):
-        """ProgramEnv does not measure the object anew after a ray; World
-        on its own does, and the grids have to agree."""
-        rng = np.random.default_rng(1)
-        a_grid = rng.choice([0, 0, 0, 1, 2], size=(8, 9))
+    @pytest.mark.parametrize("seed", range(3))
+    def test_every_transform_paints_what_it_does_on_objects_measured_in_full(self, seed):
+        """ProgramEnv hands a transform as little as it reads and skips the
+        measuring at its end. Against World with every object a GridObject,
+        copied afresh and measured after each turn, the grids have to agree."""
+        rng = np.random.default_rng(seed)
+        a_grid = rng.choice([0, 0, 0, 0, 1, 2], size=(7, 8))
         env = ProgramEnv([(a_grid, rng.choice([0, 1, 2], size=a_grid.shape))])
-        rays = [name for name in env.names if "emission" in name and "object_recolor" not in name]
-        world = World(objects=[], actions_dict=dict(enumerate(rays)))
-        assert len(rays) > 50
-        for index, name in enumerate(rays):
-            expected, objects = a_grid, objects_of(a_grid, 0, 2)
-            for obj in objects:
-                expected = world.step(*world.parse_action([index]), obj, obj, expected, objects, None)
-            assert np.array_equal(env.run([Action(name, 2, "all")], a_grid), expected), name
+        names = [name for name in env.names if "_stroke_" not in name and name not in TURNS]
+        world = World(objects=[], actions_dict=dict(enumerate(names)))
+        for level in LEVELS:
+            measured = GridSummary(grid=a_grid, shape=a_grid.shape, levels=[level]).repr_levels[level].objects \
+                if level else [piece.measured("complex_0", a_grid, 0) for piece in pieces_of(a_grid, 0, 0)]
+            measured = sorted(measured, key=lambda obj: min(obj.coords))
+            cells = Cell2Obj({cell: i for i, obj in enumerate(measured) for cell in obj.coords})
+            for index, name in enumerate(names):
+                for second in ("largest", "all") if env.takes_two(name) else (None,):
+                    given = env.run([Action(name, level, "all", second)], a_grid)
+                    first = SELECTORS["all"](pieces_of(a_grid, 0, level))
+                    others = SELECTORS[second](pieces_of(a_grid, 0, level)) if second else ()
+                    slots = [(i, j) for i in first for j in others if i != j] if second else [(i, i) for i in first]
+                    if given is None:
+                        assert not slots or len(slots) > MAX_APPLICATIONS
+                        continue
+                    expected, objects = a_grid, [deepcopy(obj) for obj in measured]
+                    for i, j in slots:
+                        expected = world.step(*world.parse_action([index]), objects[i], objects[j],
+                                              expected, objects, cells)
+                    assert np.array_equal(given, expected), (name, level, second)
 
     def test_too_many_pairs_of_objects_are_refused_rather_than_cut_short(self):
         dots = np.zeros((9, 9), dtype=int)
@@ -249,7 +282,7 @@ class TestChoices:
         start = env.start()
         choices = list(env.choices(start))
         assert len(set(choices)) == len(choices)
-        meant = [(c.name, *(tuple(scene.objects(c.level)[i].coords for i in scene.pick(c.level, word))
+        meant = [(c.name, *(tuple(scene.pieces(c.level)[i].coords for i in scene.pick(c.level, word))
                             for scene in start for word in (c.first, c.second) if word)) for c in choices]
         assert len(set(meant)) == len(meant)
 
@@ -320,4 +353,4 @@ class TestTheEnvironment:
 
     def test_a_scene_cuts_its_grid_once(self):
         scene = Scene(BIG_AND_SMALL, 0)
-        assert scene.objects(1) is scene.objects(1)
+        assert scene.pieces(1) is scene.pieces(1)

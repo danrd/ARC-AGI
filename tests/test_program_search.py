@@ -54,6 +54,18 @@ class TestBoth:
         found = search(env, 5, rng=np.random.default_rng(0))
         assert found.steps == len(applied) == 5
 
+    def test_stop_at_the_seconds(self, search, monkeypatch):
+        env = task(*TWO_STEPS)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        clock = iter(np.arange(0, 1000, 0.5))
+        monkeypatch.setattr("rl.program_search.time.process_time", lambda: float(next(clock)))
+        found = search(env, seconds=10, rng=np.random.default_rng(0))
+        assert 10 <= found.seconds <= 11 and 0 < found.steps <= 20
+
+    def test_no_budget_is_an_error(self, search):
+        with pytest.raises(ValueError):
+            search(task(RECOLOR))
+
     def test_one_seed_is_one_search(self, search):
         env = task(*TWO_STEPS)
         first, second = (search(env, 300, rng=np.random.default_rng(3)) for _ in range(2))
@@ -108,23 +120,32 @@ class TestTheTree:
     def test_every_step_of_a_node_is_taken_once(self):
         env = task(*TWO_STEPS)
         node, rng, taken = ProgramNode(env.start(), 0.0), np.random.default_rng(0), []
-        while names := node.names_left(env):
-            taken.append(node.take(env, names[0], rng))
+        while node.names_left(env).any():
+            taken.append(node.take(env, int(np.flatnonzero(node.names_left(env))[0]), rng))
         assert sorted(taken, key=str) == sorted(env.choices(env.start()), key=str)
 
 
 class TestNameRecord:
     def test_a_name_never_tried_comes_first(self):
-        names = NameRecord()
+        names = NameRecord(["good", "new"])
         names.record("good", 0.9)
-        assert names.score("new") == math.inf > names.score("good")
+        assert names.scores()[1] == math.inf > names.scores()[0]
 
     def test_a_name_that_helped_beats_one_that_did_not(self):
-        names = NameRecord()
+        names = NameRecord(["good", "bad"])
         for _ in range(5):
             names.record("good", 0.3)
             names.record("bad", -0.8)
-        assert names.score("good") > names.score("bad") >= 0
+        good, bad = names.scores()
+        assert good > bad >= 0
+
+    def test_the_best_is_chosen_among_those_still_open(self):
+        names = NameRecord(["good", "bad"])
+        names.record("good", 0.3)
+        names.record("bad", 0.0)
+        rng = np.random.default_rng(0)
+        assert names.best(np.array([True, True]), rng) == 0
+        assert names.best(np.array([False, True]), rng) == 1
 
 
 class TestAnswers:

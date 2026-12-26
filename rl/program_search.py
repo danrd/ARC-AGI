@@ -8,16 +8,19 @@ on at random, which from a pool like that is nearly always a step away from
 the answer. So a position is worth how close it is, and the tree takes from
 rl.mcts what is about spending iterations: SearchPolicy and its widening.
 
-Both searches count one thing, the steps applied to the env, so they can be
-compared at the same budget whatever the machine.
+Both searches stop at a number of steps applied to the env or a number of
+CPU seconds, whichever comes first. Steps compare how well each is spent and
+do not depend on the machine; seconds are what a user waits for, and a step
+of the tree costs more, since it opens a new position every few steps.
 """
 from __future__ import annotations
 
 import itertools
 import math
+import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -34,6 +37,8 @@ class Found:
     path: List[Tuple[Position, Action]] = field(default_factory=list)
     closeness: float = 0.0
     steps: int = 0
+    #: CPU seconds of this process, from the start of the search.
+    seconds: float = 0.0
 
     @property
     def program(self) -> List[Action]:
@@ -44,16 +49,21 @@ class _Search:
     """What the two have in common: the budget, the positions seen, the best
     path so far."""
 
-    def __init__(self, env: ProgramEnv, steps: int):
+    def __init__(self, env: ProgramEnv, steps: Optional[int], seconds: Optional[float]):
+        if steps is None and seconds is None:
+            raise ValueError("a search needs a budget, in steps or in seconds")
         self.env = env
-        self.budget = steps
+        self.budget = math.inf if steps is None else steps
+        self.limit = math.inf if seconds is None else seconds
+        self._began = time.process_time()
         self.start = env.start()
         self.seen = {position_key(self.start)}
         self.found = Found(solved=env.solved(self.start))
 
     @property
     def over(self) -> bool:
-        return self.found.solved or self.found.steps >= self.budget
+        self.found.seconds = time.process_time() - self._began
+        return self.found.solved or self.found.steps >= self.budget or self.found.seconds >= self.limit
 
     def try_step(self, path, position, action) -> Optional[Tuple[Position, float]]:
         """The position this step leads to and how close it is, None if it
@@ -74,12 +84,13 @@ class _Search:
         return after, value
 
 
-def beam_search(env: ProgramEnv, steps: int, width: int = 12, rng=None) -> Found:
+def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, rng=None,
+                seconds: Optional[float] = None) -> Found:
     """Every step from each of the `width` closest positions, then again
     from the closest of what they led to. Blind: nothing learned from one
     step decides which is tried next."""
     rng = np.random.default_rng() if rng is None else rng
-    search = _Search(env, steps)
+    search = _Search(env, steps, seconds)
     beam = [([], search.start, 0.0)]
     for _ in range(env.max_steps):
         reached = []
@@ -105,22 +116,35 @@ class NameRecord:
     every name has its turn before any has a second.
     """
 
-    def __init__(self, c: float = 0.1):
+    def __init__(self, names: Sequence[str], c: float = 0.1):
         self.c = c
-        self.tried: Counter = Counter()
-        self.gain: Counter = Counter()
+        self.index = {name: i for i, name in enumerate(names)}
+        self.tried = np.zeros(len(names))
+        self.gain = np.zeros(len(names))
         self.total = 0
+        self._scores: Optional[np.ndarray] = None
 
     def record(self, name: str, gain: float):
-        self.tried[name] += 1
-        self.gain[name] += max(gain, 0.0)
+        i = self.index[name]
+        self.tried[i] += 1
+        self.gain[i] += max(gain, 0.0)
         self.total += 1
+        self._scores = None
 
-    def score(self, name: str) -> float:
-        tried = self.tried[name]
-        if not tried:
-            return math.inf
-        return self.gain[name] / tried + self.c * math.sqrt(math.log(self.total) / tried)
+    def scores(self) -> np.ndarray:
+        """One number per name, infinite for a name never tried."""
+        if self._scores is None:
+            tried = np.maximum(self.tried, 1)
+            self._scores = np.where(
+                self.tried == 0, np.inf,
+                self.gain / tried + self.c * np.sqrt(math.log(max(self.total, 1)) / tried))
+        return self._scores
+
+    def best(self, open_names: np.ndarray, rng) -> int:
+        """The index of the best name among those marked, any one of them
+        on a tie."""
+        scores = np.where(open_names, self.scores(), -np.inf)
+        return int(rng.choice(np.flatnonzero(scores == scores.max())))
 
 
 class ProgramNode:
@@ -140,28 +164,32 @@ class ProgramNode:
         #: on a branch for good: the closest position at the longest program
         #: outscores the rest, and visiting it costs no step.
         self.spent = False
-        #: Name -> the wordings not tried from here yet, in random order.
-        #: A name's list is made when the name is first taken: there are
-        #: hundreds of names, and most nodes are visited a few times.
-        self._left: Optional[Dict[str, Optional[List[tuple]]]] = None
+        #: Which names have something left to try from here, by their place
+        #: in env.names; None until the node is opened.
+        self._open: Optional[np.ndarray] = None
+        #: Name -> its wordings not tried yet, in random order. Made when
+        #: the name is first taken: there are hundreds of names, and most
+        #: nodes are visited a few times.
+        self._left: Dict[int, List[tuple]] = {}
         self._wordings: Tuple[List[tuple], List[tuple]] = ([], [])
 
-    def names_left(self, env: ProgramEnv) -> List[str]:
-        """The names with something left to try from here."""
-        if self._left is None:
-            self._wordings = env.wordings(self.position)
-            self._left = {name: None for name in env.names if self._wordings[env.takes_two(name)]}
-        return list(self._left)
+    def names_left(self, env: ProgramEnv) -> np.ndarray:
+        """Marks the names with something left to try from here."""
+        if self._open is None:
+            ones, twos = self._wordings = env.wordings(self.position)
+            self._open = np.where(env.two_mask, len(twos) > 0, len(ones) > 0)
+        return self._open
 
-    def take(self, env: ProgramEnv, name: str, rng) -> Action:
+    def take(self, env: ProgramEnv, index: int, rng) -> Action:
         """A step under this name that was not taken before."""
-        left = self._left[name]
+        left = self._left.get(index)
+        name = env.names[index]
         if left is None:
             words = self._wordings[env.takes_two(name)]
-            left = self._left[name] = [words[i] for i in rng.permutation(len(words))]
+            left = self._left[index] = [words[i] for i in rng.permutation(len(words))]
         words = left.pop()
         if not left:
-            del self._left[name]
+            self._open[index] = False
         return Action(name, *words)
 
     def path(self) -> List[Tuple[Position, Action]]:
@@ -190,8 +218,8 @@ class ProgramNode:
 PROGRAM_POLICY = {"c": 1.4, "widening": (4.0, 0.6), "tries": 10}
 
 
-def mcts_search(env: ProgramEnv, steps: int, policy: Optional[SearchPolicy] = None,
-                names: Optional[NameRecord] = None, rng=None) -> Found:
+def mcts_search(env: ProgramEnv, steps: Optional[int] = None, policy: Optional[SearchPolicy] = None,
+                names: Optional[NameRecord] = None, rng=None, seconds: Optional[float] = None) -> Found:
     """MCTS for a program: from the root down through the children worth
     most, one new position a time.
 
@@ -199,14 +227,14 @@ def mcts_search(env: ProgramEnv, steps: int, policy: Optional[SearchPolicy] = No
     """
     policy = policy if policy is not None else SearchPolicy(**PROGRAM_POLICY)
     rng = policy.rng if rng is None else rng
-    names = names if names is not None else NameRecord()
-    search = _Search(env, steps)
+    names = names if names is not None else NameRecord(env.names)
+    search = _Search(env, steps, seconds)
     root = ProgramNode(search.start, 0.0)
     while not search.over and not root.spent:
         node = root
         while True:
             below = [child for child in node.children if not child.spent]
-            untried = node.depth < env.max_steps and node.names_left(env)
+            untried = node.depth < env.max_steps and bool(node.names_left(env).any())
             if not untried and not below:
                 node.spent = True
                 break
@@ -222,13 +250,11 @@ def mcts_search(env: ProgramEnv, steps: int, policy: Optional[SearchPolicy] = No
 def _expand(search: _Search, node: ProgramNode, names: NameRecord, tries: int, rng) -> Optional[ProgramNode]:
     for _ in range(tries):
         open_names = node.names_left(search.env)
-        if not open_names or search.over:
+        if not open_names.any() or search.over:
             return None
-        scores = np.array([names.score(name) for name in open_names])
-        name = open_names[int(rng.choice(np.flatnonzero(scores == scores.max())))]
-        action = node.take(search.env, name, rng)
+        action = node.take(search.env, names.best(open_names, rng), rng)
         after = search.try_step(node.path(), node.position, action)
-        names.record(name, 0.0 if after is None else after[1] - node.value)
+        names.record(action.name, 0.0 if after is None else after[1] - node.value)
         if after is not None:
             child = ProgramNode(*after, parent=node, action=action)
             node.children.append(child)

@@ -258,7 +258,7 @@ graph TD
   tests -->|43| orchestration
   orchestration -->|32| subsymbolic
   tests -->|23| data
-  rl -->|18| symbolic
+  rl -->|17| symbolic
   scripts -->|17| rl
   rl -->|13| data
   scripts -->|10| data
@@ -380,12 +380,12 @@ graph TD
 | `symbolic.grid_transforms` | 1 |
 | `symbolic.invariants` | 5 |
 | `symbolic.objects_analysis` | 21 |
-| `symbolic.patterns` | 7 |
+| `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
 | `symbolic.selectors` | 3 |
-| `symbolic.summaries` | 13 |
+| `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
 | `symbolic.utils` | 11 |
@@ -398,7 +398,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (18):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (17):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

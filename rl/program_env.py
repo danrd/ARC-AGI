@@ -21,6 +21,7 @@ Only tasks whose grids keep their shape: no action here changes it.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 import gymnasium
@@ -32,8 +33,8 @@ from rl.arc_world import World
 from rl.search_hints import build_vocabulary, output_colours
 from rl.strokes import Areas, paint, parse_stroke, stroke_names
 from symbolic.cell_features import background as background_of
-from symbolic.selectors import LEVELS, SELECTOR_NAMES, SELECTORS, objects_of
-from symbolic.summaries import Cell2Obj
+from symbolic.objects_analysis import GridObject
+from symbolic.selectors import LEVELS, SELECTOR_NAMES, SELECTORS, Piece, pieces_of
 
 #: A cell past the edge of a grid smaller than the largest, in an observation.
 PAD = 10
@@ -74,6 +75,50 @@ def _not_measured(*_):
     """In place of GridObject.reinit_obj, see ProgramEnv._transformed."""
 
 
+class _Handed:
+    """A scene's objects as one step may see them: a copy of each, measured
+    when a transform takes it by number. A merge goes over all of them to
+    keep clear of the rest, reading only their cells, and gets the pieces
+    for those it has not taken."""
+
+    def __init__(self, scene: "Scene", level: int):
+        self.pieces = scene.pieces(level)
+        self._scene, self._level = scene, level
+        self.taken: Dict[int, GridObject] = {}
+
+    def __getitem__(self, index: int) -> GridObject:
+        if index not in self.taken:
+            self.taken[index] = deepcopy(self._scene.object(self._level, index))
+        return self.taken[index]
+
+    def cells(self) -> Dict[Tuple[int, int], int]:
+        return {cell: i for i, piece in enumerate(self.pieces) for cell in piece.coords}
+
+    def __iter__(self):
+        return (self.taken.get(i, piece) for i, piece in enumerate(self.pieces))
+
+
+class _Cells:
+    """cell -> the number of the object holding it, for a ray that asks what
+    it met. The first object as they are now: one that has had its turn
+    holds the cells of its ray too. (Handed a Cell2Obj, which cannot be
+    indexed, the transform goes over every object at every cell instead,
+    and comes to the same.)"""
+
+    def __init__(self, objects: _Handed):
+        self._objects = objects
+        self._was = objects.cells()
+
+    def __getitem__(self, cell) -> int:
+        taken = self._objects.taken
+        holders = [i for i, obj in taken.items() if cell in obj.coords]
+        if self._was.get(cell, -1) not in (-1, *taken):
+            holders.append(self._was[cell])
+        if not holders:
+            raise KeyError(cell)
+        return min(holders)
+
+
 class Action(NamedTuple):
     """One step of a program. `second` matters only to a transform of two
     objects, and is None otherwise."""
@@ -91,18 +136,27 @@ class Scene:
         self.grid = np.asarray(grid)
         self.background = background
         self.areas = Areas(self.grid.shape)
-        self._objects: Dict[int, list] = {}
+        self._pieces: Dict[int, list] = {}
+        self._objects: Dict[Tuple[int, int], GridObject] = {}
         self._picked: Dict[Tuple[int, str], Tuple[int, ...]] = {}
 
-    def objects(self, level: int) -> list:
-        if level not in self._objects:
-            self._objects[level] = objects_of(self.grid, self.background, level)
-        return self._objects[level]
+    def pieces(self, level: int) -> List[Piece]:
+        if level not in self._pieces:
+            self._pieces[level] = pieces_of(self.grid, self.background, level)
+        return self._pieces[level]
+
+    def object(self, level: int, index: int) -> GridObject:
+        """The same object measured in full, for a transform."""
+        key = (level, index)
+        if key not in self._objects:
+            self._objects[key] = self.pieces(level)[index].measured(
+                f"complex_{index}", self.grid, self.background)
+        return self._objects[key]
 
     def pick(self, level: int, selector: str) -> Tuple[int, ...]:
         key = (level, selector)
         if key not in self._picked:
-            self._picked[key] = SELECTORS[selector](self.objects(level))
+            self._picked[key] = SELECTORS[selector](self.pieces(level))
         return self._picked[key]
 
 
@@ -160,6 +214,8 @@ class ProgramEnv(gymnasium.Env):
         self._strokes = {name: parse_stroke(name) for name in self.names}
         self._two = {name: self._strokes[name] is None
                      and parse_name(name)[0] in TWO_OBJECTS_ACTION_TYPES for name in self.names}
+        #: takes_two for every name at once, in the order of `names`.
+        self.two_mask = np.array([self._two[name] for name in self.names], dtype=bool)
         self._worlds: Dict[int, World] = {}
         self._distance = [max(int((i != o).sum()), 1) for i, o in zip(self.inputs, self.targets)]
 
@@ -220,41 +276,40 @@ class ProgramEnv(gymnasium.Env):
         if not first:
             return None
         stroke = self._strokes[action.name]
-        objects = scene.objects(action.level)
         if stroke is not None:
-            masks = scene.areas.of(stroke.shape, action.level, first, objects)
-            return paint(scene.grid, stroke, [objects[i] for i in first], masks, scene.background)
+            pieces = scene.pieces(action.level)
+            masks = scene.areas.of(stroke.shape, action.level, first, pieces)
+            return paint(scene.grid, stroke, [pieces[i] for i in first], masks, scene.background)
         if self._two[action.name]:
             slots = [(i, j) for i in first for j in scene.pick(action.level, action.second) if i != j]
             if not slots or len(slots) > MAX_APPLICATIONS:
                 return None
         else:
             slots = [(i, i) for i in first]
-        return self._transformed(scene, action, objects, slots)
+        return self._transformed(scene, action, slots)
 
-    def _transformed(self, scene, action, objects, slots):
+    def _transformed(self, scene, action, slots):
         """The transform run over the objects one after another, each run on
         the grid the last one left. World changes the objects it is handed,
-        so it is handed copies - of all of them where a transform may reach
-        past the two it was given."""
+        so it is handed copies (_Handed)."""
         world = self._worlds.get(scene.background)
         if world is None:
             world = self._worlds[scene.background] = World(
                 objects=[], actions_dict=dict(enumerate(self.names)), font_color=scene.background)
         add, transform = world.parse_action([self._index[action.name]])
-        reaches_others = "object_recolor" in action.name
-        touched = range(len(objects)) if reaches_others else {i for pair in slots for i in pair}
-        objects = list(objects)
-        for i in touched:
-            objects[i] = objects[i].__deepcopy__()
-            if transform.startswith("emission") and not reaches_others:
-                # A ray ends by measuring its object anew, ray and all, for
-                # an env that goes on with that object. Here the grid is cut
-                # again and nothing reads it, and it was most of a search's
-                # time.
+        # A transform ends by measuring its object anew, for an env that
+        # goes on with that object. Here the grid is cut again after the
+        # step, so nothing reads it when the object has had its only turn.
+        only_turn = len(slots) == 1 or not self._two[action.name]
+        objects = _Handed(scene, action.level)
+        cells = None
+        if "object_recolor" in action.name:
+            # The ray recolours what it meets, which may be next in line.
+            only_turn = len(slots) == 1
+            cells = _Cells(objects)
+        for i in {i for pair in slots for i in pair}:
+            if only_turn:
                 objects[i].reinit_obj = _not_measured
-        cells = Cell2Obj({cell: i for i, obj in enumerate(objects) for cell in obj.coords}) \
-            if reaches_others else None
         grid = scene.grid
         for i, j in slots:
             in_place = turned(grid, objects[i], TURNS[transform], scene.background) if transform in TURNS else None
@@ -269,7 +324,7 @@ class ProgramEnv(gymnasium.Env):
         for selector in SELECTOR_NAMES:
             picked = [scene.pick(level, selector) for scene in position]
             if all(picked):
-                cells = tuple(tuple(scene.objects(level)[i].coords for i in chosen)
+                cells = tuple(tuple(scene.pieces(level)[i].coords for i in chosen)
                               for scene, chosen in zip(position, picked))
                 found.setdefault(cells, []).append(selector)
         return found
@@ -288,7 +343,7 @@ class ProgramEnv(gymnasium.Env):
                 ones.setdefault(cells, (level, words[0]))
                 for others, more in meanings.items():
                     # One object against itself is no pair, in any grid.
-                    if any(len(set(a) | set(b)) < 2 for a, b in zip(cells, others)):
+                    if any(len(a) == 1 and a == b for a, b in zip(cells, others)):
                         continue
                     twos.setdefault((cells, others), (level, words[0], more[0]))
         return list(ones.values()), list(twos.values())

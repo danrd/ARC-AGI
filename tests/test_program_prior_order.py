@@ -1,0 +1,105 @@
+"""The order a prior gives a beam, and opening positions at less cost: neither changes which steps there are."""
+import numpy as np
+import pytest
+
+from rl.program_env import ProgramEnv
+from rl.program_policy import FAMILIES, NodePrior
+from rl.program_search import NameRecord, _by_prior, beam_search, family_of, mcts_search
+from symbolic.selectors import LEVELS, SELECTOR_NAMES
+
+A = np.array([[0, 0, 0, 0, 0], [0, 2, 2, 0, 0], [0, 0, 0, 0, 3], [0, 0, 0, 0, 3], [0, 4, 0, 0, 0]])
+B = np.array([[5, 0, 0, 0], [0, 0, 6, 6], [0, 0, 6, 0], [0, 0, 0, 0]])
+
+
+def env_of(**options):
+    return ProgramEnv([(A, A[::-1]), (B, B[::-1])], **options)
+
+
+def prior_for(family, sure=0.99):
+    rest = (1 - sure) / (len(FAMILIES) - 1)
+    return NodePrior(family={f: sure if f == family else rest for f in FAMILIES}, direction={},
+                     behind=(1 / 3,) * 3, level={lv: 1 / 3 for lv in LEVELS},
+                     first={s: 1 / len(SELECTOR_NAMES) for s in SELECTOR_NAMES},
+                     second={s: 1 / len(SELECTOR_NAMES) for s in SELECTOR_NAMES}, value=0.5)
+
+
+@pytest.mark.parametrize("options", [{}, {"regions": True, "copies": True, "reuse": True}])
+def test_a_prior_orders_the_same_steps_and_leaves_none_out(options):
+    env = env_of(**options)
+    ordered = list(_by_prior(env, env.start(), prior_for("recolor"), np.random.default_rng(0)))
+    assert len(ordered) == len(set(ordered))
+    assert set(ordered) == set(env.choices(env.start()))
+
+
+def test_the_family_the_prior_favours_comes_first_however_few_its_steps():
+    env = env_of()
+    steps = _by_prior(env, env.start(), prior_for("flipud"), np.random.default_rng(0))
+    assert family_of(next(steps).name) == "flipud"
+
+
+def test_a_beam_takes_a_prior_or_a_record_but_not_both():
+    env = env_of()
+    with pytest.raises(ValueError, match="not by both"):
+        beam_search(env, 5, names=NameRecord(env.names), prior_fn=lambda e, p: prior_for("flipud"))
+
+
+def test_a_beam_asks_the_prior_once_for_each_position_it_opens():
+    env, asked = env_of(max_steps=2), []
+
+    def prior_fn(_, position):
+        asked.append(position)
+        return prior_for("flipud")
+
+    beam_search(env, 50, prior_fn=prior_fn, rng=np.random.default_rng(0))
+    assert len(asked) == 1
+
+
+def test_wordings_name_every_pair_of_meanings_once_and_no_object_with_itself():
+    env = env_of()
+    start = env.start()
+    ones, twos, _ = env.wordings(start)
+    meant = set()
+    for level in LEVELS:
+        meanings = env.meanings(start, level)
+        meant |= {(a, b) for a in meanings for b in meanings
+                  if not any(len(x) == 1 and x == y for x, y in zip(a, b))}
+
+    def cells(level, word):
+        return tuple(tuple(scene.pieces(level)[i].coords for i in scene.pick(level, word)) for scene in start)
+
+    said = [(cells(level, one), cells(level, two)) for level, one, two in twos]
+    assert len(said) == len(set(said)) and set(said) == meant
+    assert len({cells(*one) for one in ones}) == len(ones)
+
+
+def test_equal_grids_of_kept_positions_are_one_scene_only_with_reuse():
+    env = env_of(reuse=True)
+    first, again = env.shared(env.start()), env.shared(env.start())
+    assert all(a is b for a, b in zip(first, again))
+    plain = env_of()
+    start = plain.start()
+    assert plain.shared(start) is start
+
+
+def test_the_tree_takes_the_same_steps_with_shared_scenes_and_without():
+    def trace(reuse):
+        env, taken = env_of(reuse=reuse), []
+        mcts_search(env, 300, rng=np.random.default_rng(0),
+                    on_step=lambda position, action, before, after: taken.append((action, before, after)))
+        return taken
+
+    assert trace(True) == trace(False)
+
+
+def test_the_comparison_lists_are_apart_and_every_search_runs(monkeypatch):
+    from data.datasets.splits import load_split
+    from scripts import program_prior_check as prior_check
+    from scripts import program_vocabulary_check as check
+    folder = prior_check.ROOT / "data" / "experiments"
+    last, new, fresh = (set((folder / f"program_search_{name}.txt").read_text().split())
+                        for name in ("last_48", "new_30", "fresh_36"))
+    assert len(last) == 48 and not last & (new | fresh) and last <= set(load_split("evaluation")[0])
+    monkeypatch.setattr(check, "SECONDS", 0.2)
+    # A task of an earlier list: the ones to be judged by are not for tests.
+    records = [prior_check.run(("last", "fc754716", arm, 0)) for arm in prior_check.ARMS]
+    assert [r["arm"] for r in records] == list(prior_check.ARMS) and all(r["steps"] > 0 for r in records)

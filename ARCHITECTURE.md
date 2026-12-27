@@ -250,22 +250,22 @@ graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
   rl["rl (25)"]
-  scripts["scripts (29)"]
+  scripts["scripts (30)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (110)"]
+  tests["tests (111)"]
   utils["utils (3)"]
-  tests -->|131| rl
+  tests -->|134| rl
   tests -->|48| subsymbolic
-  tests -->|46| symbolic
+  tests -->|47| symbolic
   tests -->|43| orchestration
   orchestration -->|32| subsymbolic
-  scripts -->|23| rl
-  tests -->|23| data
+  scripts -->|26| rl
+  tests -->|24| data
   rl -->|18| symbolic
   rl -->|14| data
-  tests -->|13| scripts
-  scripts -->|11| data
+  tests -->|14| scripts
+  scripts -->|12| data
   scripts -->|10| symbolic
   orchestration -->|7| rl
   orchestration -->|7| symbolic
@@ -292,7 +292,7 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 11 |
+| `data.datasets.splits` | 13 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -330,9 +330,9 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 10 |
-| `rl.program_policy` | 2 |
-| `rl.program_search` | 7 |
+| `rl.program_env` | 12 |
+| `rl.program_policy` | 4 |
+| `rl.program_search` | 9 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 19 |
@@ -349,6 +349,7 @@ graph TD
 | `scripts.kaggle_queue` | 0 |
 | `scripts.kaggle_worker` | 0 |
 | `scripts.module_map` | 0 |
+| `scripts.program_prior_check` | 0 |
 | `scripts.program_reuse_check` | 0 |
 | `scripts.program_search_budget` | 2 |
 | `scripts.program_vocabulary_check` | 0 |
@@ -393,7 +394,7 @@ graph TD
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 7 |
+| `symbolic.selectors` | 8 |
 | `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |

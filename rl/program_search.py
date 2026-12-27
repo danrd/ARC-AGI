@@ -29,6 +29,7 @@ import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -39,6 +40,7 @@ from rl.program_env import Action, Position, ProgramEnv, position_key
 from rl.strokes import parse_stroke
 
 
+@lru_cache(maxsize=None)
 def family_of(name: str) -> str:
     """The action family of a vocabulary name: `stroke_<shape>` for strokes,
     or the colour/direction-free transform type (`parse_name`) for object
@@ -107,7 +109,8 @@ class _Search:
 
 
 def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, rng=None,
-                seconds: Optional[float] = None, names: Optional["NameRecord"] = None) -> Found:
+                seconds: Optional[float] = None, names: Optional["NameRecord"] = None,
+                prior_fn=None) -> Found:
     """Every step from each of the `width` closest positions, then again
     from the closest of what they led to.
 
@@ -120,14 +123,21 @@ def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, r
         and 28 over three seeds, in 0.96 of the time (a median, over the
         runs both closed; 0.79 of the steps), and on the 40 others 1 and 1
         against 1 and 1.
+    prior_fn: as for mcts_search, asked once for each position opened. The
+        steps are then drawn without replacement as the prior weighs them.
+        Still all of them: it matters when the time ends before they do.
     """
+    if names is not None and prior_fn is not None:
+        raise ValueError("steps are ordered by the names' record or by a prior, not by both")
     rng = np.random.default_rng() if rng is None else rng
     search = _Search(env, steps, seconds)
     beam = [([], search.start, 0.0)]
     for _ in range(env.max_steps):
         reached = []
         for path, position, value in beam:
-            for action in _in_order(env, position, names, rng):
+            steps_from = _in_order(env, position, names, rng) if prior_fn is None \
+                else _by_prior(env, position, prior_fn(env, position), rng)
+            for action in steps_from:
                 if search.over:
                     return search.found
                 after = search.try_step(path, position, action)
@@ -151,6 +161,42 @@ def _in_order(env: ProgramEnv, position: Position, names: Optional["NameRecord"]
     node = ProgramNode(position, 0.0)
     while (left := node.names_left(env)).any():
         yield node.take(env, names.best(left, rng), rng)
+
+
+def _shares(weights) -> np.ndarray:
+    weights = np.asarray(weights, dtype=float)
+    return weights / weights.sum()
+
+
+def _by_prior(env: ProgramEnv, position: Position, prior, rng) -> Iterator[Action]:
+    """Every step from a position, drawn without replacement with the
+    prior's probabilities: of the family, of the name in its family, of the
+    words after it. So a family of hundreds of names weighs no more than
+    one of a few."""
+    wordings = env.wordings(position)
+    words = [np.log(_shares(np.exp([prior.wording_score(w) for w in kind]))) if kind else np.zeros(0)
+             for kind in wordings]
+    families: Dict[str, List[int]] = {}
+    for i, name in enumerate(env.names):
+        if wordings[env.follows[i]]:
+            families.setdefault(family_of(name), []).append(i)
+    if not families:
+        return
+    even = 1.0 / len(families)
+    scores, of_name, of_words = [], [], []
+    for family, members in families.items():
+        share = math.log(prior.family.get(family, even))
+        for i, own in zip(members, np.log(_shares([prior.name_prior(env.names[i]) for i in members]))):
+            kind = words[env.follows[i]]
+            scores.append(share + own + kind)
+            of_name.append(np.full(len(kind), i))
+            of_words.append(np.arange(len(kind)))
+    scores = np.concatenate(scores)
+    of_name, of_words = np.concatenate(of_name), np.concatenate(of_words)
+    # Sorting by the logarithm with Gumbel noise added is that drawing.
+    for k in np.argsort(-(scores + rng.gumbel(size=len(scores))), kind="stable"):
+        i = int(of_name[k])
+        yield Action(env.names[i], *wordings[env.follows[i]][of_words[k]])
 
 
 class NameRecord:
@@ -418,7 +464,7 @@ def _expand(search: _Search, node: ProgramNode, names: NameRecord, tries: int, r
             on_step(node.position, action, node.value, None if after is None else after[1])
         names.record(name, 0.0 if after is None else after[1] - node.value)
         if after is not None:
-            pos, closeness = after
+            pos, closeness = search.env.shared(after[0]), after[1]
             child_val = closeness
             child_prior = None
             if prior_fn is not None and value_weight > 0.0:

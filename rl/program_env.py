@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple, Union
+from weakref import WeakValueDictionary
 
 import gymnasium
 import numpy as np
@@ -315,6 +316,7 @@ class ProgramEnv(gymnasium.Env):
         self.follows = np.array([1 if self._two[name] else 2 if name in self._fills else 0
                                  for name in self.names], dtype=int)
         self.reuse = reuse
+        self._scenes: "WeakValueDictionary[tuple, Scene]" = WeakValueDictionary()
         self._patterns = {name: pattern_of(name) for name in self.names} if reuse else {}
         self._worlds: Dict[int, World] = {}
         self._distance = [max(int((i != o).sum()), 1) for i, o in zip(self.inputs, self.targets)]
@@ -375,6 +377,17 @@ class ProgramEnv(gymnasium.Env):
             # grid does not make the paint its background.
             after.append(Scene(grid, scene.background))
         return tuple(after)
+
+    def shared(self, position: Position) -> Position:
+        """The same position; with `reuse`, made of the scenes of positions
+        passed here before and still kept, where the grids are equal. Their
+        objects are then cut and their selectors read once. For a search that
+        keeps its positions: looking costs more than it saves for one that
+        drops most of them unopened."""
+        if not self.reuse:
+            return position
+        return tuple(self._scenes.setdefault((scene.background, scene.grid.shape, scene.grid.dtype.char,
+                                              scene.grid.tobytes()), scene) for scene in position)
 
     def apply_to(self, scene: Scene, action: Action) -> Optional[np.ndarray]:
         """One step on one grid, None if the action names nothing there."""
@@ -509,14 +522,21 @@ class ProgramEnv(gymnasium.Env):
     def meanings(self, position: Position, level: Level) -> Dict[tuple, List[str]]:
         """The different things a selector can mean here - the cells of the
         objects it picks, in every grid - each with every word for it."""
-        found: Dict[tuple, List[str]] = {}
+        # Grouped by the objects' places first: within one cut those stand for
+        # the cells, and cost far less to compare.
+        by_place: Dict[tuple, List[str]] = {}
         for selector in SELECTOR_NAMES:
-            picked = [scene.pick(level, selector) for scene in position]
-            if all(picked):
-                cells = tuple(tuple(scene.pieces(level)[i].coords for i in chosen)
-                              for scene, chosen in zip(position, picked))
-                found.setdefault(cells, []).append(selector)
-        return found
+            picked = []
+            for scene in position:
+                chosen = scene.pick(level, selector)
+                if not chosen:
+                    break
+                picked.append(chosen)
+            else:
+                by_place.setdefault(tuple(picked), []).append(selector)
+        return {tuple(tuple(scene.pieces(level)[i].coords for i in chosen)
+                      for scene, chosen in zip(position, picked)): words
+                for picked, words in by_place.items()}
 
     def wordings(self, position: Position) -> Tuple[List[tuple], List[tuple], List[tuple]]:
         """What can follow a name here: (level, selector) for a step on one
@@ -526,21 +546,31 @@ class ProgramEnv(gymnasium.Env):
         meaning once - in most grids many words name the same objects, and
         trying every word would be the same step over again. `synonyms`
         gives the words that were left out."""
-        ones: Dict[tuple, Tuple[int, str]] = {}
-        twos: Dict[tuple, Tuple[int, str, str]] = {}
+        # Cells are long tuples, hashed from the start every time they are
+        # looked up. Here each different one is looked up once and is a number
+        # from then on.
+        numbers: Dict[tuple, int] = {}
+        ones: Dict[int, Tuple[int, str]] = {}
+        twos: Dict[Tuple[int, int], Tuple[int, str, str]] = {}
         for level in LEVELS:
-            meanings = self.meanings(position, level)
-            for cells, words in meanings.items():
-                ones.setdefault(cells, (level, words[0]))
-                for others, more in meanings.items():
+            named = []
+            for cells, words in self.meanings(position, level).items():
+                number = numbers.setdefault(cells, len(numbers))
+                ones.setdefault(number, (level, words[0]))
+                # Per grid, the cells of the object if it is a single one.
+                alone = [numbers.setdefault(objects, len(numbers)) if len(objects) == 1 else None
+                         for objects in cells]
+                named.append((number, words[0], alone))
+            for number, word, alone in named:
+                for other, more, others in named:
                     # One object against itself is no pair, in any grid.
-                    if any(len(a) == 1 and a == b for a, b in zip(cells, others)):
+                    if any(a is not None and a == b for a, b in zip(alone, others)):
                         continue
-                    twos.setdefault((cells, others), (level, words[0], more[0]))
+                    twos.setdefault((number, other), (level, word, more))
         fills = dict(ones)
         for level in self.levels[len(LEVELS):]:
             for cells, words in self.meanings(position, level).items():
-                fills.setdefault(cells, (level, words[0]))
+                fills.setdefault(numbers.setdefault(cells, len(numbers)), (level, words[0]))
         return list(ones.values()), list(twos.values()), list(fills.values())
 
     def choices(self, position: Position) -> Iterator[Action]:

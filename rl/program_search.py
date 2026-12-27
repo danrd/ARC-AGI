@@ -12,6 +12,15 @@ Both searches stop at a number of steps applied to the env or a number of
 CPU seconds, whichever comes first. Steps compare how well each is spent and
 do not depend on the machine; seconds are what a user waits for, and a step
 of the tree costs more, since it opens a new position every few steps.
+
+At equal CPU time the beam is the better of the two so far. With 5 seconds a
+task on ARC-1 training tasks: on the 31 the relational vocabulary was first
+checked on (picked by a beam-like search, which favours the beam) it closed
+27, 27 and 28 over three seeds against 25, 24 and 24, in a third of the
+time; on 40 others, 1 and 1 over two seeds against 2 and 1, and it came
+closer on 25 of them and less close on 8. Step for step the tree is level or
+slightly ahead (52 of 93 runs closed within 2000 steps against 46), and it
+takes about three times as long over a step.
 """
 from __future__ import annotations
 

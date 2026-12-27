@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections import Counter
 from functools import cached_property
-from typing import Callable, Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Sequence, Tuple, Union
 
 import numpy as np
 from scipy import ndimage
@@ -29,6 +29,17 @@ from symbolic.objects_analysis import GridObject
 #: turns the whole grid over or swaps two of its colours has no other object
 #: to name.
 LEVELS = (0, 1, 2)
+
+#: The cuts that find ground instead of objects: the patches of background
+#: joined by side. By side, because objects are joined by corner as well: a
+#: diagonal wall then holds on both counts, and no patch leaks through one.
+#: "enclosed" are the patches that touch no edge of the grid, "open" those
+#: that do, "regions" all of them. Being enclosed is a cut and not a word
+#: like the others, so that it goes together with every one of them: "the
+#: largest enclosed patch", "the enclosed patches of one cell". A cut of its
+#: own beside LEVELS: what can be done to ground is not what can be done to
+#: an object (rl/program_env.py).
+REGION_LEVELS = ("regions", "enclosed", "open")
 
 #: A grid cut into more pieces than this is texture rather than objects, and
 #: naming one of them takes longer than it is worth.
@@ -74,20 +85,37 @@ class Piece:
         if not empty[1:-1, 1:-1].any():
             return 0
         patches, count = ndimage.label(empty)
-        edge = np.concatenate([patches[0], patches[-1], patches[:, 0], patches[:, -1]])
-        return count - len(set(edge.tolist()) - {0})
+        return count - len(set(_edge(patches).tolist()) - {0})
 
     def measured(self, label: str, grid, background: int) -> GridObject:
         return GridObject("complex", self.coords, self.colours, label, grid.shape, background, grid)
 
 
+class Region(Piece):
+    """A patch of background. Its holes are what stands inside it: groups of
+    other cells, joined by corner too, that do not reach the edge of its
+    box."""
+
+    @cached_property
+    def holes(self) -> int:
+        other = np.ones(self._box.shape, dtype=int)
+        other[tuple(zip(*self.shape))] = 0
+        patches, count = ndimage.label(other, structure=_EVERY_WAY)
+        return count - len(set(_edge(patches).tolist()) - {0})
+
+
+def _edge(cells) -> np.ndarray:
+    return np.concatenate([cells[0], cells[-1], cells[:, 0], cells[:, -1]])
+
+
 Picker = Callable[[Sequence[Piece]], Tuple[int, ...]]
 
 
-def pieces_of(grid, background: int, level: int) -> List[Piece]:
+def pieces_of(grid, background: int, level: Union[int, str]) -> List[Piece]:
     """The objects of `grid`, ordered by first cell so that two cuts that
     agree list the same objects alike. The cells are those GridSummary finds
-    at the same level. Empty when there are more than MAX_OBJECTS.
+    at the same level; at one of REGION_LEVELS they are Regions. Empty when
+    there are more than MAX_OBJECTS.
     """
     grid = np.asarray(grid)
     if level == 0:
@@ -101,15 +129,25 @@ def pieces_of(grid, background: int, level: int) -> List[Piece]:
                 own, more = ndimage.label(grid == colour, structure=_EVERY_WAY)
                 labels[own > 0] = own[own > 0] + count
                 count += more
+    elif level in REGION_LEVELS:
+        labels, count = ndimage.label(grid == background)
+        if level != "regions":
+            at_edge = np.zeros(count + 1, dtype=bool)
+            at_edge[_edge(labels)] = True
+            kept = at_edge if level == "open" else ~at_edge
+            kept[0] = False
+            count = int(kept.sum())
+            labels = np.where(kept, np.cumsum(kept), 0)[labels]
     else:
-        raise ValueError(f"objects are cut at levels {LEVELS}, not {level}")
+        raise ValueError(f"objects are cut at levels {LEVELS} and ground at {REGION_LEVELS}, not {level}")
     if not 0 < count <= MAX_OBJECTS:
         return []
     columns, rows = np.nonzero(labels.T)
     owners = labels[rows, columns]
     order = np.argsort(owners, kind="stable")
     ends = np.cumsum(np.bincount(owners, minlength=count + 1)[1:])[:-1]
-    pieces = [Piece(own_rows, own_columns, grid, background)
+    kind = Region if level in REGION_LEVELS else Piece
+    pieces = [kind(own_rows, own_columns, grid, background)
               for own_rows, own_columns in zip(np.split(rows[order], ends), np.split(columns[order], ends))]
     return sorted(pieces, key=lambda piece: min(piece.coords))
 

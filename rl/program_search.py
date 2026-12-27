@@ -204,13 +204,13 @@ class ProgramNode:
         #: the name is first taken: there are hundreds of names, and most
         #: nodes are visited a few times.
         self._left: Dict[int, List[tuple]] = {}
-        self._wordings: Tuple[List[tuple], List[tuple]] = ([], [])
+        self._wordings: Tuple[List[tuple], ...] = ()
 
     def names_left(self, env: ProgramEnv) -> np.ndarray:
         """Marks the names with something left to try from here."""
         if self._open is None:
-            ones, twos = self._wordings = env.wordings(self.position)
-            self._open = np.where(env.two_mask, len(twos) > 0, len(ones) > 0)
+            self._wordings = env.wordings(self.position)
+            self._open = np.array([len(words) > 0 for words in self._wordings])[env.follows]
         return self._open
 
     def take(self, env: ProgramEnv, index: int, rng) -> Action:
@@ -218,7 +218,7 @@ class ProgramNode:
         left = self._left.get(index)
         name = env.names[index]
         if left is None:
-            words = self._wordings[env.takes_two(name)]
+            words = self._wordings[env.follows[index]]
             left = self._left[index] = [words[i] for i in rng.permutation(len(words))]
         words = left.pop()
         if not left:

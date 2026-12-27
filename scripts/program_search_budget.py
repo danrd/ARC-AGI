@@ -79,9 +79,9 @@ class Watched(program_search._Search):
         return after
 
 
-def searched(pairs, test_inputs, seconds, rng, steps=None):
-    """One search on the training pairs, and what is worth knowing of it."""
-    env = ProgramEnv(pairs, test_inputs, max_steps=MAX_STEPS)
+def searched(pairs, test_inputs, seconds, rng, steps=None, **options):
+    """One search on the training pairs, and what is worth knowing of it. `options` are ProgramEnv's."""
+    env = ProgramEnv(pairs, test_inputs, max_steps=MAX_STEPS, **options)
     plain, program_search._Search = program_search._Search, Watched
     try:
         found = program_search.beam_search(env, steps, rng=rng, seconds=seconds)

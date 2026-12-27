@@ -33,7 +33,7 @@ from symbolic.selectors import LEVELS, SELECTOR_NAMES
 def _all_families() -> Tuple[str, ...]:
     all_colours = [COLORS_MAPPING[i] for i in range(10)]
     vocab = [n for n in build_vocabulary(all_colours, ALL_DIRECTIONS, sources=all_colours).values() if n != "submit"]
-    vocab += stroke_names(all_colours)
+    vocab += ["erase"] + stroke_names(all_colours)
     return tuple(sorted({family_of(n) for n in vocab}))
 
 

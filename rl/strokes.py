@@ -18,10 +18,11 @@ from data.configs.env_configs import COLORS_MAPPING
 from symbolic.objects_analysis import GridObject
 from symbolic.selectors import main_colour
 
-SHAPES = ("box", "inside", "ring", "row", "column",
+SHAPES = ("box", "inside", "ring", "border", "row", "column", "cross",
           "up", "down", "left", "right",
+          "ray_up", "ray_down", "ray_left", "ray_right",
           "up_left", "up_right", "down_left", "down_right",
-          "gap_across", "gap_down")
+          "gap_across", "gap_down", "same_gap_across", "same_gap_down")
 
 #: In place of a colour word: the colour of the object the stroke starts at.
 OWN = "own"
@@ -66,9 +67,35 @@ def _diagonal(mask, row, column, down, right):
         row, column = row + down, column + right
 
 
-def area(shape: str, obj: GridObject, others: Sequence[GridObject], grid_shape) -> np.ndarray:
+def _ray(mask: np.ndarray, obj: GridObject, dr: int, dc: int, grid: Optional[np.ndarray], background: int):
+    """Project from the leading edge of `obj` along `(dr, dc)` until hitting a non-background cell or grid edge."""
+    rows, cols = mask.shape
+    edge: Dict[int, int] = {}
+    if dr != 0:
+        for r, c in obj.coords:
+            if c not in edge or (r > edge[c] if dr > 0 else r < edge[c]):
+                edge[c] = r
+        for c, r0 in edge.items():
+            r = r0 + dr
+            while 0 <= r < rows and (grid is None or grid[r, c] == background):
+                mask[r, c] = True
+                r += dr
+    else:
+        for r, c in obj.coords:
+            if r not in edge or (c > edge[r] if dc > 0 else c < edge[r]):
+                edge[r] = c
+        for r, c0 in edge.items():
+            c = c0 + dc
+            while 0 <= c < cols and (grid is None or grid[r, c] == background):
+                mask[r, c] = True
+                c += dc
+
+
+def area(shape: str, obj: GridObject, others: Sequence[GridObject], grid_shape,
+         grid: Optional[np.ndarray] = None, background: int = 0) -> np.ndarray:
     """The cells of one stroke, as a mask. `others` are the objects selected
-    along with `obj`, which only the two gap strokes look at."""
+    along with `obj`, which the gap strokes look at; `grid` and `background`
+    are used by obstacle-stopping rays and same-colour gaps."""
     mask = np.zeros(grid_shape, dtype=bool)
     top, bottom, left, right = obj.min_i, obj.max_i, obj.min_j, obj.max_j
     rows, columns = slice(top, bottom + 1), slice(left, right + 1)
@@ -79,9 +106,17 @@ def area(shape: str, obj: GridObject, others: Sequence[GridObject], grid_shape) 
     elif shape == "ring":
         mask[max(top - 1, 0):bottom + 2, max(left - 1, 0):right + 2] = True
         mask[rows, columns] = False
+    elif shape == "border":
+        own = set(obj.coords)
+        for r, c in own:
+            if any((r + dr, c + dc) not in own for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))):
+                mask[r, c] = True
     elif shape == "row":
         mask[rows] = True
     elif shape == "column":
+        mask[:, columns] = True
+    elif shape == "cross":
+        mask[rows] = True
         mask[:, columns] = True
     elif shape == "up":
         mask[:top, columns] = True
@@ -91,18 +126,34 @@ def area(shape: str, obj: GridObject, others: Sequence[GridObject], grid_shape) 
         mask[rows, :left] = True
     elif shape == "right":
         mask[rows, right + 1:] = True
+    elif shape == "ray_up":
+        _ray(mask, obj, -1, 0, grid, background)
+    elif shape == "ray_down":
+        _ray(mask, obj, 1, 0, grid, background)
+    elif shape == "ray_left":
+        _ray(mask, obj, 0, -1, grid, background)
+    elif shape == "ray_right":
+        _ray(mask, obj, 0, 1, grid, background)
     elif shape in ("up_left", "up_right", "down_left", "down_right"):
         down = 1 if shape.startswith("down") else -1
         across = 1 if shape.endswith("right") else -1
         _diagonal(mask, (bottom if down > 0 else top) + down,
                   (right if across > 0 else left) + across, down, across)
-    elif shape == "gap_across":
+    elif shape in ("gap_across", "same_gap_across"):
+        same_only = shape == "same_gap_across"
+        my_col = (main_colour(obj, grid) if grid is not None else obj.color_numbers) if same_only else None
         for other in others:
             if other.min_j > right and other.min_i <= bottom and other.max_i >= top:
+                if same_only and (main_colour(other, grid) if grid is not None else other.color_numbers) != my_col:
+                    continue
                 mask[max(top, other.min_i):min(bottom, other.max_i) + 1, right + 1:other.min_j] = True
-    elif shape == "gap_down":
+    elif shape in ("gap_down", "same_gap_down"):
+        same_only = shape == "same_gap_down"
+        my_col = (main_colour(obj, grid) if grid is not None else obj.color_numbers) if same_only else None
         for other in others:
             if other.min_i > bottom and other.min_j <= right and other.max_j >= left:
+                if same_only and (main_colour(other, grid) if grid is not None else other.color_numbers) != my_col:
+                    continue
                 mask[bottom + 1:other.min_i, max(left, other.min_j):min(right, other.max_j) + 1] = True
     else:
         raise ValueError(f"no stroke is shaped {shape!r}")
@@ -113,15 +164,18 @@ class Areas:
     """`area` over one grid, each mask made once: strokes that differ only in
     colour paint the same cells."""
 
-    def __init__(self, grid_shape):
+    def __init__(self, grid_shape, grid: Optional[np.ndarray] = None, background: int = 0):
         self.grid_shape = grid_shape
+        self.grid = grid
+        self.background = background
         self._masks: Dict[tuple, list] = {}
 
     def of(self, shape: str, level: int, picked: tuple, objects: Sequence[GridObject]) -> list:
         key = (shape, level, picked)
         if key not in self._masks:
             chosen = [objects[i] for i in picked]
-            self._masks[key] = [area(shape, obj, chosen, self.grid_shape) for obj in chosen]
+            self._masks[key] = [area(shape, obj, chosen, self.grid_shape, self.grid, self.background)
+                                for obj in chosen]
         return self._masks[key]
 
 

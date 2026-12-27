@@ -117,12 +117,45 @@ def _shape(obj):
     return tuple(sorted((i - obj.min_i, j - obj.min_j) for i, j in obj.coords))
 
 
+def _not_extreme(key, best) -> Picker:
+    """Every object except those with the extreme value, when the values differ."""
+    extreme = _extreme(key, best)
+
+    def pick(objects):
+        skip = set(extreme(objects))
+        if not skip:
+            return ()
+        return tuple(i for i in range(len(objects)) if i not in skip)
+    return pick
+
+
+def _rarest(key) -> Picker:
+    """Objects sharing the least common value, when counts differ."""
+    def pick(objects):
+        values = [key(obj) for obj in objects]
+        counts = Counter(values)
+        if len(counts) < 2:
+            return ()
+        least = min(counts.values())
+        if least == max(counts.values()):
+            return ()
+        return tuple(i for i, value in enumerate(values) if counts[value] == least)
+    return pick
+
+
+def _touches_edge(obj: GridObject) -> bool:
+    rows, cols = obj.grid_shape
+    return obj.min_i == 0 or obj.min_j == 0 or obj.max_i == rows - 1 or obj.max_j == cols - 1
+
+
 #: name -> which of a grid's objects it means, as positions in the list. An
 #: empty answer is an answer: the word does not apply to this grid.
 SELECTORS: Dict[str, Picker] = {
     "all": lambda objects: tuple(range(len(objects))),
     "largest": _extreme(lambda obj: obj.size, max),
     "smallest": _extreme(lambda obj: obj.size, min),
+    "not_largest": _not_extreme(lambda obj: obj.size, max),
+    "not_smallest": _not_extreme(lambda obj: obj.size, min),
     "top": _extreme(lambda obj: obj.min_i, min),
     "bottom": _extreme(lambda obj: obj.max_i, max),
     "left": _extreme(lambda obj: obj.min_j, min),
@@ -131,6 +164,7 @@ SELECTORS: Dict[str, Picker] = {
     "tallest": _extreme(_height, max),
     "odd_colour": _odd(lambda obj: obj.color_numbers),
     "usual_colour": _usual(lambda obj: obj.color_numbers),
+    "rarest_colour": _rarest(lambda obj: obj.color_numbers),
     "odd_shape": _odd(_shape),
     "usual_shape": _usual(_shape),
     "with_hole": _where(lambda obj: len(obj.inner_holes) > 0),
@@ -138,6 +172,12 @@ SELECTORS: Dict[str, Picker] = {
     "most_holes": _extreme(lambda obj: len(obj.inner_holes), max),
     "fills_its_box": _where(lambda obj: obj.size == _height(obj) * _width(obj)),
     "not_its_box": _where(lambda obj: obj.size < _height(obj) * _width(obj)),
+    "touching_edge": _where(_touches_edge),
+    "not_touching_edge": _where(lambda obj: not _touches_edge(obj)),
+    "single_colour": _where(lambda obj: len(obj.color_numbers) == 1),
+    "multi_colour": _where(lambda obj: len(obj.color_numbers) > 1),
+    "horizontal": _where(lambda obj: _height(obj) == 1 and _width(obj) > 1),
+    "vertical": _where(lambda obj: _width(obj) == 1 and _height(obj) > 1),
     "single_cell": _where(lambda obj: obj.size == 1),
     "many_cells": _where(lambda obj: obj.size > 1),
     **{f"colour_{c}": _where(lambda obj, c=c: c in obj.color_numbers) for c in range(10)},

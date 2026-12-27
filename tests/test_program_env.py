@@ -321,3 +321,52 @@ class TestTheEnvironment:
     def test_a_scene_cuts_its_grid_once(self):
         scene = Scene(BIG_AND_SMALL, 0)
         assert scene.objects(1) is scene.objects(1)
+
+
+class TestNewPrimitives:
+    def test_new_selectors_distinguish_edge_colour_orientation_and_complement(self):
+        a_grid = grid(
+            "11000",
+            "00000",
+            "02300",
+            "00004",
+        )
+        # level 1: 0=(0,0)-(0,1) horizontal touching edge single_colour;
+        #          1=(2,1)-(2,2) multi_colour not_touching_edge horizontal;
+        #          2=(3,4) single_cell touching edge single_colour
+        assert picked("touching_edge", a_grid, level=1) == (0, 2)
+        assert picked("not_touching_edge", a_grid, level=1) == (1,)
+        assert picked("multi_colour", a_grid, level=1) == (1,)
+        assert picked("single_colour", a_grid, level=1) == (0, 2)
+        assert picked("horizontal", a_grid, level=1) == (0, 1)
+        assert picked("not_smallest", a_grid, level=1) == (0, 1)
+
+    def test_ray_stops_at_first_obstacle(self):
+        a_grid = grid(
+            "100200",
+            "000000",
+        )
+        env = ProgramEnv([(a_grid, a_grid)], names=["own_stroke_ray_right"])
+        out = env.run([Action("own_stroke_ray_right", 2, "left")], a_grid)
+        assert np.array_equal(out, grid("111200", "000000"))
+
+    def test_same_gap_bridges_matching_colours_only(self):
+        a_grid = grid(
+            "10010",
+            "20030",
+        )
+        env = ProgramEnv([(a_grid, a_grid)], names=["own_stroke_same_gap_across"])
+        out = env.run([Action("own_stroke_same_gap_across", 2, "all")], a_grid)
+        assert np.array_equal(out, grid("11110", "20030"))
+
+    def test_erase_removes_selected_object_with_non_zero_background(self):
+        a_grid = grid("5555", "5225", "5555")
+        env = ProgramEnv([(a_grid, a_grid)], names=["erase"])
+        out = env.run([Action("erase", 1, "all")], a_grid)
+        assert np.array_equal(out, grid("5555", "5555", "5555"))
+
+    def test_multi_object_directed_gravity_moves_front_to_back_without_jamming(self):
+        a_grid = grid("102000")
+        env = ProgramEnv([(a_grid, a_grid)], names=["directed_gravity_E"])
+        out = env.run([Action("directed_gravity_E", 2, "all")], a_grid)
+        assert np.array_equal(out, grid("000012"))

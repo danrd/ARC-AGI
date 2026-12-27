@@ -27,7 +27,7 @@ import gymnasium
 import numpy as np
 
 from data.configs.env_configs import ALL_DIRECTIONS, TWO_OBJECTS_ACTION_TYPES
-from rl.action_structure import parse_name
+from rl.action_structure import DIRECTION_STEPS, parse_name
 from rl.arc_world import World
 from rl.search_hints import build_vocabulary, output_colours
 from rl.strokes import Areas, paint, parse_stroke, stroke_names
@@ -90,7 +90,7 @@ class Scene:
     def __init__(self, grid, background: int):
         self.grid = np.asarray(grid)
         self.background = background
-        self.areas = Areas(self.grid.shape)
+        self.areas = Areas(self.grid.shape, self.grid, background)
         self._objects: Dict[int, list] = {}
         self._picked: Dict[Tuple[int, str], Tuple[int, ...]] = {}
 
@@ -180,7 +180,7 @@ class ProgramEnv(gymnasium.Env):
         colours = output_colours(*self.targets)
         sources = output_colours(*self.inputs, *test_inputs)
         transforms = build_vocabulary(colours, ALL_DIRECTIONS, sources=sources)
-        return [name for name in transforms.values() if name != "submit"] + stroke_names(colours)
+        return [name for name in transforms.values() if name != "submit"] + ["erase"] + stroke_names(colours)
 
     def takes_two(self, name: str) -> bool:
         return self._two[name]
@@ -224,12 +224,27 @@ class ProgramEnv(gymnasium.Env):
         if stroke is not None:
             masks = scene.areas.of(stroke.shape, action.level, first, objects)
             return paint(scene.grid, stroke, [objects[i] for i in first], masks, scene.background)
+        if action.name == "erase":
+            after = scene.grid.copy()
+            for i in first:
+                after[tuple(zip(*objects[i].coords))] = scene.background
+            return after
         if self._two[action.name]:
             slots = [(i, j) for i in first for j in scene.pick(action.level, action.second) if i != j]
             if not slots or len(slots) > MAX_APPLICATIONS:
                 return None
         else:
             slots = [(i, i) for i in first]
+            if len(slots) > 1:
+                action_type, _, direction = parse_name(action.name)
+                if action_type in ("directed_gravity", "shift_object") and direction in DIRECTION_STEPS:
+                    # Front-most object moves first along `(dx, dy)` so objects moving together do not jam
+                    # behind each other's pre-move positions.
+                    dx, dy = DIRECTION_STEPS[direction]
+                    slots.sort(key=lambda pair: -(
+                        dx * (objects[pair[0]].max_i if dx > 0 else objects[pair[0]].min_i)
+                        + dy * (objects[pair[0]].max_j if dy > 0 else objects[pair[0]].min_j)
+                    ))
         return self._transformed(scene, action, objects, slots)
 
     def _transformed(self, scene, action, objects, slots):

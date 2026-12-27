@@ -18,6 +18,27 @@ Protocol, fixed before the run:
   amount. A difference is a bug and not a result.
 - 15 CPU minutes for everything; the lists go in the order above, a task's two runs side by side.
 
+Result, seed 0, all 214 runs, 13.6 CPU minutes (data/experiments/runs/program_reuse_check.jsonl): twice the steps in
+the same time, the same way on every task, and no fresh task gained by it.
+
+                                fresh (36)       diag40 (40)      first31 (31)
+                              plain   reuse    plain   reuse    plain   reuse
+    training pairs closed        2       2        1       1       27      28
+    test right after that        2       2        1       1       27      28
+    error left, mean           0.585   0.541    0.597   0.547    0.065   0.027
+    error fell / rose on          13 / 0           16 / 0            2 / 0
+    first level done on         13      15       27      34       10      11
+    steps in the full time      x2.09            x2.06            x1.52
+    MB, median (most)         35 (64) 62 (176) 38 (74) 65 (192)  12 (86) 14 (164)
+
+(Steps: a median over the tasks where both ran the full time, from x1.06 to x5.40.) The one gained, 68b16354, is a
+single step the plain search had not come to in 5 seconds. A lower error is what more steps of the same search have to
+give and says little: nine times the time lowered it as well and closed nothing (program_search_budget.py). On 20 of
+the 36 fresh tasks 5 seconds still end with the task open and the first level not done (22 without `reuse`).
+
+Looked at and left out, on diag40: skipping the steps that lead nowhere new before their grids are made could save at
+most x1.09 once `reuse` is on, and making the list of steps lazily under 1% of the time it takes to try them.
+
     python scripts/program_reuse_check.py --out runs.jsonl
     python scripts/program_reuse_check.py --out runs.jsonl --report
 """

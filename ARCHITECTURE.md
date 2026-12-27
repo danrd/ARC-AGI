@@ -246,22 +246,22 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
-  rl["rl (23)"]
-  scripts["scripts (25)"]
+  rl["rl (24)"]
+  scripts["scripts (26)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (105)"]
+  tests["tests (106)"]
   utils["utils (3)"]
-  tests -->|120| rl
+  tests -->|123| rl
   tests -->|48| subsymbolic
-  tests -->|44| symbolic
+  tests -->|45| symbolic
   tests -->|43| orchestration
   orchestration -->|32| subsymbolic
   tests -->|23| data
-  rl -->|18| symbolic
-  scripts -->|17| rl
-  rl -->|13| data
-  scripts -->|10| data
+  scripts -->|20| rl
+  rl -->|19| symbolic
+  rl -->|14| data
+  scripts -->|11| data
   tests -->|10| scripts
   scripts -->|9| symbolic
   orchestration -->|7| rl
@@ -286,10 +286,10 @@ graph TD
 | module | imported by |
 | --- | ---: |
 | `data.configs.agents_config` | 6 |
-| `data.configs.env_configs` | 17 |
+| `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 10 |
+| `data.datasets.splits` | 11 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -312,7 +312,7 @@ graph TD
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
-| `rl.action_structure` | 6 |
+| `rl.action_structure` | 7 |
 | `rl.arc_env` | 15 |
 | `rl.arc_hp_search` | 1 |
 | `rl.arc_task` | 46 |
@@ -326,12 +326,13 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 3 |
-| `rl.program_search` | 1 |
+| `rl.program_env` | 6 |
+| `rl.program_policy` | 2 |
+| `rl.program_search` | 4 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
-| `rl.search_hints` | 18 |
-| `rl.strokes` | 3 |
+| `rl.search_hints` | 19 |
+| `rl.strokes` | 4 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
 | `scripts.check_invariants` | 0 |
@@ -358,6 +359,7 @@ graph TD
 | `scripts.symbolic_coverage` | 3 |
 | `scripts.sync_llm_kit` | 0 |
 | `scripts.tpu_gemma_probe` | 0 |
+| `scripts.train_program_prior` | 0 |
 | `scripts.transform_probe` | 0 |
 | `subsymbolic.analyst` | 4 |
 | `subsymbolic.answer_check` | 2 |
@@ -384,7 +386,7 @@ graph TD
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 3 |
+| `symbolic.selectors` | 5 |
 | `symbolic.summaries` | 13 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
@@ -394,11 +396,11 @@ graph TD
 
 Packages that import each other:
 
-- `data` -> `rl` (3) against `rl` -> `data` (13):
+- `data` -> `rl` (3) against `rl` -> `data` (14):
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (18):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (19):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

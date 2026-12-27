@@ -1,0 +1,82 @@
+"""Lightweight policy/value prior for ProgramEnv MCTS (rl/program_policy.py)."""
+from __future__ import annotations
+
+import numpy as np
+
+from rl.program_env import Action, ProgramEnv
+from rl.program_policy import (
+    DIRECTIONS,
+    FAMILIES,
+    STATE_DIM,
+    NodePrior,
+    action_targets,
+    load_prior,
+    position_features,
+    save_prior,
+    train_prior,
+)
+from rl.program_search import mcts_search
+from symbolic.selectors import LEVELS, SELECTOR_NAMES
+
+
+def grid(*rows):
+    return np.array([[int(c) for c in row] for row in rows])
+
+
+INPUTS = [grid("0000000", "0110000", "0110030", "0000000"), grid("40000", "00000", "00555")]
+NAMES = ["red_recolor", "green_recolor", "blue_stroke_ring_behind", "own_stroke_up", "flipud", "swap"]
+
+
+def make_env(*program):
+    writer = ProgramEnv([(inp, inp) for inp in INPUTS], names=NAMES)
+    return ProgramEnv([(inp, writer.run(program, inp)) for inp in INPUTS], names=NAMES, max_steps=3)
+
+
+def test_position_features_shape_and_finiteness():
+    env = make_env(Action("red_recolor", 1, "largest"))
+    feats = position_features(env, env.start())
+    assert feats.shape == (STATE_DIM,) and feats.dtype == np.float32
+    assert np.isfinite(feats).all()
+
+
+def test_action_targets_covers_object_and_stroke_actions():
+    f, d, b, lv, fst, snd = action_targets(Action("red_recolor", 1, "largest"))
+    assert FAMILIES[f] == "recolor" and DIRECTIONS[d] == "none" and b == 0
+    assert LEVELS[lv] == 1 and SELECTOR_NAMES[fst] == "largest" and snd == -1
+
+    f2, d2, b2, lv2, fst2, snd2 = action_targets(Action("blue_stroke_ring_behind", 2, "smallest"))
+    assert FAMILIES[f2] == "stroke_ring" and d2 == 0 and b2 == 2 and snd2 == -1
+
+    f3, d3, b3, _, _, snd3 = action_targets(Action("swap", 1, "left", "right"))
+    assert FAMILIES[f3] == "swap" and b3 == 0 and SELECTOR_NAMES[snd3] == "right"
+
+
+def test_prior_net_trains_saves_loads_and_guides_mcts(tmp_path):
+    env = make_env(Action("red_recolor", 1, "largest"))
+    feats = position_features(env, env.start())
+    target = action_targets(Action("red_recolor", 1, "largest"))
+    x = np.repeat(feats[None, :], 32, axis=0)
+    y = np.repeat(np.array(target, dtype=np.int64)[None, :], 32, axis=0)
+    w = np.ones(32, dtype=np.float32)
+    v = np.ones(32, dtype=np.float32)
+
+    net, metrics = train_prior(x, y, w, v, epochs=20, batch_size=16, lr=5e-3, seed=0)
+    assert metrics["val_family_acc"] == 1.0
+
+    ckpt = tmp_path / "prior.pt"
+    save_prior(net, ckpt, metadata={"test": True})
+    loaded = load_prior(ckpt)
+    prior = loaded.predict(env, env.start(), floor=0.01)
+    assert isinstance(prior, NodePrior)
+    assert max(prior.family, key=prior.family.get) == "recolor"
+    assert max(prior.first, key=prior.first.get) == "largest"
+    assert prior.value > 0.7
+
+    steps_seen = []
+    found = mcts_search(
+        env, 50, rng=np.random.default_rng(0),
+        prior_fn=lambda e, p: loaded.predict(e, p, floor=0.01),
+        value_weight=0.1,
+        on_step=lambda pos, act, b, a: steps_seen.append((act, b, a)),
+    )
+    assert found.solved and found.steps <= 5 and len(steps_seen) == found.steps

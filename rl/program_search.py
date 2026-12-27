@@ -149,14 +149,36 @@ class NameRecord:
             return math.inf
         return self.family_gain[family] / tried + self.c * math.sqrt(math.log(self.total) / tried)
 
-    def pick(self, by_family: Dict[str, List[str]], rng) -> str:
-        """Pick a family by `family_score`, then an open name inside it by
-        `score`, breaking ties uniformly."""
+    def pick(self, by_family: Dict[str, List[str]], rng, prior=None, puct_c: float = 0.5) -> str:
+        """Pick a family, then an open name inside it.
+
+        Without `prior`: hierarchical UCB1 (`family_score` -> `score`).
+        With `prior` (a `NodePrior`): PUCT guided by `prior.family` and
+        `prior.name_prior(name)`, so high-prior families and directions are
+        tried first instead of waiting for every family to be tried once.
+        """
         families = list(by_family)
-        f_scores = np.array([self.family_score(f) for f in families])
+        if prior is None:
+            f_scores = np.array([self.family_score(f) for f in families])
+            family = families[int(rng.choice(np.flatnonzero(f_scores == f_scores.max())))]
+            candidates = by_family[family]
+            n_scores = np.array([self.score(n) for n in candidates])
+            return candidates[int(rng.choice(np.flatnonzero(n_scores == n_scores.max())))]
+        scale = math.sqrt(1.0 + self.total)
+        default_p = 1.0 / max(len(families), 1)
+        f_scores = np.array([
+            (self.family_gain[f] / self.family_tried[f] if self.family_tried[f] else 0.0)
+            + puct_c * prior.family.get(f, default_p) * scale / (1.0 + self.family_tried[f])
+            for f in families
+        ])
         family = families[int(rng.choice(np.flatnonzero(f_scores == f_scores.max())))]
         candidates = by_family[family]
-        n_scores = np.array([self.score(n) for n in candidates])
+        f_scale = math.sqrt(1.0 + self.family_tried[family])
+        n_scores = np.array([
+            (self.gain[n] / self.tried[n] if self.tried[n] else 0.0)
+            + puct_c * prior.name_prior(n) * f_scale / (1.0 + self.tried[n])
+            for n in candidates
+        ])
         return candidates[int(rng.choice(np.flatnonzero(n_scores == n_scores.max())))]
 
 
@@ -183,6 +205,7 @@ class ProgramNode:
         self._left: Optional[Dict[str, Optional[List[tuple]]]] = None
         self._by_family: Dict[str, List[str]] = {}
         self._wordings: Tuple[List[tuple], List[tuple]] = ([], [])
+        self.prior = None
 
     def _init_left(self, env: ProgramEnv):
         if self._left is None:
@@ -202,12 +225,18 @@ class ProgramNode:
         self._init_left(env)
         return self._by_family
 
-    def take(self, env: ProgramEnv, name: str, rng) -> Action:
-        """A step under this name that was not taken before."""
+    def take(self, env: ProgramEnv, name: str, rng, prior=None) -> Action:
+        """A step under this name that was not taken before. With `prior`,
+        wordings are ordered highest prior first (with small tie-break noise)."""
         left = self._left[name]
         if left is None:
             words = self._wordings[env.takes_two(name)]
-            left = self._left[name] = [words[i] for i in rng.permutation(len(words))]
+            if prior is None:
+                left = self._left[name] = [words[i] for i in rng.permutation(len(words))]
+            else:
+                scored = [(prior.wording_score(w) + float(rng.normal(0.0, 0.05)), w) for w in words]
+                scored.sort(key=lambda item: item[0])
+                left = self._left[name] = [w for _, w in scored]
         words = left.pop()
         if not left:
             del self._left[name]
@@ -245,11 +274,16 @@ PROGRAM_POLICY = {"c": 1.4, "widening": (4.0, 0.6), "tries": 10}
 
 
 def mcts_search(env: ProgramEnv, steps: int, policy: Optional[SearchPolicy] = None,
-                names: Optional[NameRecord] = None, rng=None) -> Found:
+                names: Optional[NameRecord] = None, rng=None, prior_fn=None,
+                value_weight: float = 0.0, puct_c: float = 0.5, on_step=None) -> Found:
     """MCTS for a program: from the root down through the children worth
     most, one new position a time.
 
     Of `policy` it reads c, widening, tries and, if `rng` is not given, rng.
+    With `prior_fn(env, position) -> NodePrior`, family/name exploration uses
+    PUCT, wordings are ordered by prior, and `value_weight` blends the prior's
+    value estimate into node backup. `on_step(position, action, before, after)`
+    is called on every applied step when given (for trajectory harvesting).
     """
     policy = policy if policy is not None else SearchPolicy(**PROGRAM_POLICY)
     rng = policy.rng if rng is None else rng
@@ -266,24 +300,37 @@ def mcts_search(env: ProgramEnv, steps: int, policy: Optional[SearchPolicy] = No
                 break
             wide = policy.widening is None or len(node.children) < widening_limit(node.visits, policy.widening)
             if untried and (wide or not below):
-                node = _expand(search, node, names, policy.tries, rng) or node
+                node = _expand(search, node, names, policy.tries, rng, prior_fn, value_weight, puct_c, on_step) or node
                 break
             node = node.next_child(policy.c)
         node.update()
     return search.found
 
 
-def _expand(search: _Search, node: ProgramNode, names: NameRecord, tries: int, rng) -> Optional[ProgramNode]:
+def _expand(search: _Search, node: ProgramNode, names: NameRecord, tries: int, rng,
+            prior_fn=None, value_weight: float = 0.0, puct_c: float = 0.5,
+            on_step=None) -> Optional[ProgramNode]:
+    if prior_fn is not None and node.prior is None:
+        node.prior = prior_fn(search.env, node.position)
     for _ in range(tries):
         by_family = node.families_left(search.env)
         if not by_family or search.over:
             return None
-        name = names.pick(by_family, rng)
-        action = node.take(search.env, name, rng)
+        name = names.pick(by_family, rng, prior=node.prior, puct_c=puct_c)
+        action = node.take(search.env, name, rng, prior=node.prior)
         after = search.try_step(node.path(), node.position, action)
+        if on_step is not None:
+            on_step(node.position, action, node.value, None if after is None else after[1])
         names.record(name, 0.0 if after is None else after[1] - node.value)
         if after is not None:
-            child = ProgramNode(*after, parent=node, action=action)
+            pos, closeness = after
+            child_val = closeness
+            child_prior = None
+            if prior_fn is not None and value_weight > 0.0:
+                child_prior = prior_fn(search.env, pos)
+                child_val = (1.0 - value_weight) * closeness + value_weight * child_prior.value
+            child = ProgramNode(pos, child_val, parent=node, action=action)
+            child.prior = child_prior
             node.children.append(child)
             return child
     return None

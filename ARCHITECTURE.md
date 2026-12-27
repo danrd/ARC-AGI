@@ -150,7 +150,7 @@ being read, and its docstring says which. By what they measure: the search
 (`symbolic_coverage`, `rule_probe`, `transform_probe`, `failure_probe`,
 `feature_probe`, `check_invariants`), training (`rl_compare`,
 `rl_evaluation`), prompts (`compare_llm_arms`, `prompt_variants`,
-`run_prompt_variants`, `prompt_oracles`, `tpu_gemma_probe`), and the sources
+`run_prompt_variants`, `prompt_oracles`, `tpu_gemma_probe`), the model with room to reason, on a hosted service under a spending limit (`llm_hosted`), and the sources
 together (`solved_by_source`, `source_answers`). The rest is upkeep:
 `module_map`, `sync_llm_kit`, and the Kaggle queue (`kaggle_queue`,
 `kaggle_launch`, `kaggle_worker`).
@@ -250,30 +250,30 @@ graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
   rl["rl (25)"]
-  scripts["scripts (30)"]
+  scripts["scripts (31)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (111)"]
+  tests["tests (112)"]
   utils["utils (3)"]
   tests -->|134| rl
   tests -->|48| subsymbolic
   tests -->|47| symbolic
-  tests -->|43| orchestration
+  tests -->|44| orchestration
   orchestration -->|32| subsymbolic
   scripts -->|26| rl
   tests -->|24| data
   rl -->|18| symbolic
+  tests -->|15| scripts
   rl -->|14| data
-  tests -->|14| scripts
   scripts -->|12| data
   scripts -->|10| symbolic
+  scripts -->|8| subsymbolic
   orchestration -->|7| rl
   orchestration -->|7| symbolic
-  scripts -->|6| subsymbolic
   orchestration -->|5| data
+  scripts -->|5| orchestration
   data -->|3| rl
   rl -->|3| utils
-  scripts -->|3| orchestration
   subsymbolic -->|2| symbolic
   data -->|1| symbolic
   data -->|1| utils
@@ -304,14 +304,14 @@ graph TD
 | `orchestration.feedback` | 4 |
 | `orchestration.graph` | 12 |
 | `orchestration.hierarchy` | 7 |
-| `orchestration.llm_only` | 4 |
+| `orchestration.llm_only` | 5 |
 | `orchestration.llm_orchestrator` | 2 |
 | `orchestration.refine` | 2 |
 | `orchestration.refine_core` | 2 |
 | `orchestration.regrade_llm_only` | 1 |
 | `orchestration.roster` | 3 |
 | `orchestration.rule_report` | 1 |
-| `orchestration.run` | 5 |
+| `orchestration.run` | 7 |
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
@@ -348,6 +348,7 @@ graph TD
 | `scripts.kaggle_launch` | 0 |
 | `scripts.kaggle_queue` | 0 |
 | `scripts.kaggle_worker` | 0 |
+| `scripts.llm_hosted` | 1 |
 | `scripts.module_map` | 0 |
 | `scripts.program_prior_check` | 0 |
 | `scripts.program_reuse_check` | 0 |
@@ -379,8 +380,8 @@ graph TD
 | `subsymbolic.llm_setup` | 10 |
 | `subsymbolic.local_config` | 6 |
 | `subsymbolic.logging` | 1 |
-| `subsymbolic.prompt_builder` | 28 |
-| `subsymbolic.registry` | 13 |
+| `subsymbolic.prompt_builder` | 29 |
+| `subsymbolic.registry` | 14 |
 | `subsymbolic.subsymbolic_module` | 7 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |

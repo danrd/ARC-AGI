@@ -32,7 +32,7 @@ from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple, 
 import gymnasium
 import numpy as np
 
-from data.configs.env_configs import ALL_DIRECTIONS, TWO_OBJECTS_ACTION_TYPES
+from data.configs.env_configs import ALL_DIRECTIONS, COLORS_MAPPING, TWO_OBJECTS_ACTION_TYPES
 from rl.action_structure import parse_name
 from rl.arc_world import World
 from rl.copies import COPY_NAMES, copied
@@ -129,6 +129,63 @@ class _Cells:
 Level = Union[int, str]
 
 
+#: The transforms that paint with the colours in their name and do nothing
+#: else with them: what they paint, and where, turns only on which cells are
+#: background. All but part_recolor paint with every colour named; its second
+#: one says which cells to repaint.
+PAINTERS = frozenset({
+    "recolor", "part_recolor", "outer_contour", "dense_outer_contour",
+    "color_inner_part", "color_inner_holes", "color_outer_holes",
+    "emission", "emission_with_turn_left_collision", "emission_with_turn_right_collision",
+    "emission_with_collision_stop", "emission_with_recolor_collision",
+    "emission_with_contour_collision", "emission_with_object_recolor",
+    "shortest_path", "background_shortest_path_left", "background_shortest_path_right",
+    "contour_connection"})
+
+
+class Pattern(NamedTuple):
+    """A name of `PAINTERS` with its colours taken out: "red_recolor" and
+    "blue_recolor" are one pattern with different paints."""
+    parts: Tuple[str, ...]
+    paints: Tuple[int, ...]
+
+    def named(self, paints: Sequence[int]) -> str:
+        words = [COLORS_MAPPING[paint] for paint in paints]
+        return "".join(part + word for part, word in zip(self.parts, (*words, "")))
+
+
+def pattern_of(name: str) -> Optional[Pattern]:
+    """None for a name whose colours are not just paint, or that has none."""
+    base, colours, _ = parse_name(name)
+    if base not in PAINTERS or not colours:
+        return None
+    if base == "part_recolor":
+        colours = colours[:1]
+    parts, rest = [], name
+    for colour in colours:
+        before, _, rest = rest.partition(COLORS_MAPPING[colour])
+        parts.append(before)
+    return Pattern((*parts, rest), tuple(colours))
+
+
+class Change(NamedTuple):
+    """What a transform did to a grid, to be done again in other colours:
+    cells by their place in the flat grid. `painted` holds the cells of each
+    paint, None for a paint that ended up nowhere."""
+    cells: np.ndarray
+    values: np.ndarray
+    painted: Tuple[Optional[np.ndarray], ...]
+
+    def on(self, grid, paints: Sequence[int]) -> np.ndarray:
+        after = grid.copy()
+        flat = after.reshape(-1)
+        flat[self.cells] = self.values
+        for cells, colour in zip(self.painted, paints):
+            if cells is not None:
+                flat[cells] = colour
+        return after
+
+
 class Action(NamedTuple):
     """One step of a program. `second` matters only to a transform of two
     objects, and is None otherwise."""
@@ -149,6 +206,9 @@ class Scene:
         self._pieces: Dict[Level, list] = {}
         self._objects: Dict[Tuple[int, int], GridObject] = {}
         self._picked: Dict[Tuple[Level, str], Tuple[int, ...]] = {}
+        #: What transforms have done to this grid, see ProgramEnv._reused.
+        self.changes: Dict[tuple, Optional[Change]] = {}
+        self._absent: Optional[List[int]] = None
 
     def pieces(self, level: Level) -> List[Piece]:
         if level not in self._pieces:
@@ -168,6 +228,15 @@ class Scene:
         if key not in self._picked:
             self._picked[key] = SELECTORS[selector](self.pieces(level))
         return self._picked[key]
+
+
+    @property
+    def absent(self) -> List[int]:
+        """The colours this grid has nowhere, the background aside."""
+        if self._absent is None:
+            here = {self.background, *np.unique(self.grid).tolist()}
+            self._absent = [colour for colour in range(10) if colour not in here]
+        return self._absent
 
 
 #: Every training grid as it stands, in the task's order.
@@ -195,6 +264,11 @@ class ProgramEnv(gymnasium.Env):
         their cells and so to what bounds them.
     copies: COPY_NAMES are part of the vocabulary. With `names` given it is
         `names` that decides.
+    reuse: remember what a transform did to a grid. The same transform of the
+        same objects is then not run again, whatever words chose them and
+        whatever colours it paints with. The steps there are, their order and
+        the grids they lead to are the same with it and without; it only
+        costs less, and takes memory for each position until `forget`.
 
     The action is MultiDiscrete - (name, level, first selector, second
     selector) - so a policy can choose the parts from separate heads.
@@ -216,7 +290,8 @@ class ProgramEnv(gymnasium.Env):
     solve_reward = 1.0
 
     def __init__(self, pairs, test_inputs: Sequence = (), names: Optional[Sequence[str]] = None,
-                 max_steps: int = 6, regions: bool = False, copies: bool = False):
+                 max_steps: int = 6, regions: bool = False, copies: bool = False,
+                 reuse: bool = False):
         self.inputs = [np.asarray(inp) for inp, _ in pairs]
         self.targets = [np.asarray(out) for _, out in pairs]
         if not self.inputs:
@@ -239,6 +314,8 @@ class ProgramEnv(gymnasium.Env):
         #: Which of the three lists of `wordings` can follow each name.
         self.follows = np.array([1 if self._two[name] else 2 if name in self._fills else 0
                                  for name in self.names], dtype=int)
+        self.reuse = reuse
+        self._patterns = {name: pattern_of(name) for name in self.names} if reuse else {}
         self._worlds: Dict[int, World] = {}
         self._distance = [max(int((i != o).sum()), 1) for i, o in zip(self.inputs, self.targets)]
 
@@ -268,6 +345,12 @@ class ProgramEnv(gymnasium.Env):
 
     def start(self) -> Position:
         return tuple(Scene(grid, background_of(grid)) for grid in self.inputs)
+
+    def forget(self, position: Position):
+        """Drops what `reuse` remembers of a position no step will be taken
+        from again. It would be worked out anew if one were."""
+        for scene in position:
+            scene.changes.clear()
 
     def closeness(self, position: Position) -> List[float]:
         """Per pair, the share of the way from the input to the output: 1
@@ -305,16 +388,67 @@ class ProgramEnv(gymnasium.Env):
             pieces = scene.pieces(action.level)
             masks = scene.areas.of(stroke.shape, action.level, first, pieces)
             return paint(scene.grid, stroke, [pieces[i] for i in first], masks, scene.background)
+        if self.reuse and action.name not in self._copies:
+            return self._reused(scene, action, first)
+        slots = self._slots(scene, action, first)
+        if slots is None:
+            return None
+        if action.name in self._copies:
+            pieces = scene.pieces(action.level)
+            return copied(scene.grid, action.name, [(pieces[i], pieces[j]) for i, j in slots])
+        return self._transformed(scene, action.name, action.level, slots)
+
+    def _slots(self, scene, action, first) -> Optional[List[Tuple[int, int]]]:
+        """The objects of each run of a transform, by number; None if there
+        is nothing to run it on or too much."""
         if self._two[action.name]:
             slots = [(i, j) for i in first for j in scene.pick(action.level, action.second) if i != j]
             if not slots or len(slots) > MAX_APPLICATIONS:
                 return None
-            if action.name in self._copies:
-                pieces = scene.pieces(action.level)
-                return copied(scene.grid, action.name, [(pieces[i], pieces[j]) for i, j in slots])
+            return slots
+        return [(i, i) for i in first]
+
+    def _reused(self, scene, action, first) -> Optional[np.ndarray]:
+        """`_transformed`, run only for what this grid has not seen done.
+
+        A pattern is run once, in colours the grid does not have, so that
+        what it painted can be told from the rest and painted over in any
+        others. Background is a colour apart: a second object may read what
+        the first one painted, and asks of a cell only whether it is
+        background. So that paint is left as it is, and a pattern painting
+        with it is another pattern.
+        """
+        pattern = self._patterns[action.name]
+        chosen = first, scene.pick(action.level, action.second) if self._two[action.name] else None
+        if pattern is None:
+            what, paints = action.name, ()
         else:
-            slots = [(i, i) for i in first]
-        return self._transformed(scene, action, slots)
+            paints = pattern.paints
+            what = pattern.parts, tuple(paint == scene.background for paint in paints)
+            if len(scene.absent) < len(paints):
+                what, paints = action.name, ()
+        key = (what, action.level, *chosen)
+        if key not in scene.changes:
+            slots = self._slots(scene, action, first)
+            marks = [paint if paint == scene.background else mark for paint, mark in zip(paints, scene.absent)]
+            after = None if slots is None else self._transformed(
+                scene, pattern.named(marks) if paints else action.name, action.level, slots)
+            scene.changes[key] = None if after is None else self._change(scene, after, marks)
+        change = scene.changes[key]
+        return None if change is None else change.on(scene.grid, paints)
+
+    @staticmethod
+    def _change(scene, after, marks) -> Change:
+        flat = after.reshape(-1)
+        rest = flat != scene.grid.reshape(-1)
+        painted = []
+        for mark in marks:
+            cells = np.flatnonzero(flat == mark) if mark != scene.background else ()
+            painted.append(cells if len(cells) else None)
+            if len(cells):
+                rest[cells] = False
+        cells = np.flatnonzero(rest)
+        return Change(cells, flat[cells], tuple(painted))
 
     def _filled(self, scene, action) -> Optional[np.ndarray]:
         picked = scene.pick(action.level, action.first) if action.name in self._fills else ()
@@ -325,7 +459,7 @@ class ProgramEnv(gymnasium.Env):
             grid[tuple(zip(*scene.pieces(action.level)[i].coords))] = self._fills[action.name]
         return grid
 
-    def _transformed(self, scene, action, slots):
+    def _transformed(self, scene, name: str, level: int, slots) -> np.ndarray:
         """The transform run over the objects one after another, each run on
         the grid the last one left. World changes the objects it is handed,
         so it is handed copies (_Handed)."""
@@ -333,14 +467,14 @@ class ProgramEnv(gymnasium.Env):
         if world is None:
             world = self._worlds[scene.background] = World(
                 objects=[], actions_dict=dict(enumerate(self.names)), font_color=scene.background)
-        add, transform = world.parse_action([self._index[action.name]])
+        add, transform = world.parse_action([self._index[name]]) if name in self._index else world.parse_name(name)
         # A transform ends by measuring its object anew, for an env that
         # goes on with that object. Here the grid is cut again after the
         # step, so nothing reads it when the object has had its only turn.
-        only_turn = len(slots) == 1 or not self._two[action.name]
-        objects = _Handed(scene, action.level)
+        only_turn = len(slots) == 1 or all(i == j for i, j in slots)
+        objects = _Handed(scene, level)
         cells = None
-        if "object_recolor" in action.name:
+        if "object_recolor" in name:
             # The ray recolours what it meets, which may be next in line.
             only_turn = len(slots) == 1
             cells = _Cells(objects)

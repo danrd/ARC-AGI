@@ -81,6 +81,7 @@ nothing.
 | measuring the search over the dataset | `scripts/compare_reward_approaches.py`, `scripts/search_budget.py`, then `scripts/harvest_traces.py` |
 | whether the program search lacks time or actions | `scripts/program_search_budget.py`, results in `data/experiments/runs/program_search_budget.jsonl` |
 | what filling regions and copying objects add to it | `scripts/program_vocabulary_check.py`, results in `data/experiments/runs/program_vocabulary_check.jsonl` |
+| what not working a transform out twice is worth to it (`reuse`) | `scripts/program_reuse_check.py`, results in `data/experiments/runs/program_reuse_check.jsonl` |
 
 ## The packages
 
@@ -249,12 +250,12 @@ graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
   rl["rl (24)"]
-  scripts["scripts (27)"]
+  scripts["scripts (28)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (108)"]
+  tests["tests (109)"]
   utils["utils (3)"]
-  tests -->|125| rl
+  tests -->|128| rl
   tests -->|48| subsymbolic
   tests -->|45| symbolic
   tests -->|43| orchestration
@@ -263,7 +264,7 @@ graph TD
   scripts -->|20| rl
   rl -->|17| symbolic
   rl -->|13| data
-  tests -->|12| scripts
+  tests -->|13| scripts
   scripts -->|10| data
   scripts -->|10| symbolic
   orchestration -->|7| rl
@@ -314,7 +315,7 @@ graph TD
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
-| `rl.action_structure` | 6 |
+| `rl.action_structure` | 7 |
 | `rl.arc_env` | 15 |
 | `rl.arc_hp_search` | 1 |
 | `rl.arc_task` | 46 |
@@ -329,8 +330,8 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 6 |
-| `rl.program_search` | 3 |
+| `rl.program_env` | 7 |
+| `rl.program_search` | 4 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 18 |
@@ -347,6 +348,7 @@ graph TD
 | `scripts.kaggle_queue` | 0 |
 | `scripts.kaggle_worker` | 0 |
 | `scripts.module_map` | 0 |
+| `scripts.program_reuse_check` | 0 |
 | `scripts.program_search_budget` | 2 |
 | `scripts.program_vocabulary_check` | 0 |
 | `scripts.prompt_oracles` | 0 |

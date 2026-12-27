@@ -122,6 +122,7 @@ def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, r
                     names.record(action.name, 0.0 if after is None else after[1] - value)
                 if after is not None:
                     reached.append(([*path, (position, action)], *after))
+            env.forget(position)
         beam = sorted(reached, key=lambda entry: -entry[2])[:width]
     return search.found
 

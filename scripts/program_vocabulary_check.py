@@ -75,22 +75,58 @@ def kind(action) -> str:
     return "region" if level in REGION_LEVELS else "copy" if name in COPY_NAMES else "old"
 
 
-def run(job):
-    group, task, arm, seed = job
+def run_task(split, task, seed, options):
+    """One search of SECONDS on a task of this split: the env and the record, graded on the test."""
     began = time.process_time()
-    split = LISTS[group][1]
     challenge = json.loads((DATA / f"{split}_challenges.json").read_text())[task]
     inputs = [np.array(test["input"]) for test in challenge["test"]]
     rng = np.random.default_rng([seed, zlib.crc32(task.encode())])
     with contextlib.redirect_stdout(io.StringIO()):
         env, found, record = searched([(p["input"], p["output"]) for p in challenge["train"]], inputs, SECONDS, rng,
-                                      **ARMS[arm])
+                                      **options)
         answers = json.loads((DATA / f"{split}_solutions.json").read_text())[task]
         record["held_out"] = held_out(env, found, list(zip(inputs, answers)))
-        first = [kind(action) for action in env.choices(env.start())]
+    return env, {**record, "cpu": round(time.process_time() - began, 2)}
+
+
+def run(job):
+    group, task, arm, seed = job
+    env, record = run_task(LISTS[group][1], task, seed, ARMS[arm])
+    first = [kind(action) for action in env.choices(env.start())]
     return {"list": group, "task": task, "arm": arm, "seed": seed, **record,
-            "first_steps": {k: first.count(k) for k in ("old", "region", "copy")},
-            "cpu": round(time.process_time() - began, 2)}
+            "first_steps": {k: first.count(k) for k in ("old", "region", "copy")}}
+
+
+def jobs_of(lists, arms, seed):
+    """(list, task, arm, seed) for every run, a task's runs side by side."""
+    return [(group, task, arm, seed) for group, (name, _) in lists.items()
+            for task in (REPO_ROOT / "data" / "experiments" / name).read_text().split() for arm in arms]
+
+
+def spend(run, jobs, path, workers, minutes):
+    """The records in `path` and those of the jobs it lacks, each written as it ends. No run is started that could
+    take the CPU time of them all past `minutes`."""
+    records = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    done = {(r["list"], r["task"], r["arm"], r["seed"]) for r in records}
+    jobs = [job for job in jobs if job not in done]
+    allowed = minutes * 60 - sum(r["cpu"] for r in records)
+    running = []
+    with multiprocessing.Pool(workers, maxtasksperchild=1) as pool, path.open("a") as out:
+        while jobs or running:
+            while jobs and len(running) < workers and allowed >= (len(running) + 1) * (SECONDS + MARGIN):
+                running.append(pool.apply_async(run, (jobs.pop(0),)))
+            if not running:
+                print(f"stopped at the CPU limit with {len(jobs)} runs to go")
+                break
+            for result in [r for r in running if r.ready()]:
+                running.remove(result)
+                record = result.get()
+                allowed -= record["cpu"]
+                records.append(record)
+                out.write(json.dumps(record) + "\n")
+                out.flush()
+            time.sleep(0.05)
+    return records
 
 
 def report(records):
@@ -124,39 +160,16 @@ def report(records):
     print(f"\n{len(records)} runs, CPU used {sum(r['cpu'] for r in records) / 60:.1f} min")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(run=run, report=report, lists=LISTS, arms=ARMS, description=__doc__):
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--max-cpu-minutes", type=float, default=15)
     parser.add_argument("--report", action="store_true", help="only sum up what is in --out")
     args = parser.parse_args()
-
-    records = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
-    if not args.report:
-        done = {(r["list"], r["task"], r["arm"], r["seed"]) for r in records}
-        jobs = [job for group, (name, _) in LISTS.items()
-                for task in (REPO_ROOT / "data" / "experiments" / name).read_text().split()
-                for arm in ARMS if (job := (group, task, arm, args.seed)) not in done]
-        allowed = args.max_cpu_minutes * 60 - sum(r["cpu"] for r in records)
-        running = []
-        with multiprocessing.Pool(args.workers, maxtasksperchild=1) as pool, args.out.open("a") as out:
-            while jobs or running:
-                while jobs and len(running) < args.workers and allowed >= (len(running) + 1) * (SECONDS + MARGIN):
-                    running.append(pool.apply_async(run, (jobs.pop(0),)))
-                if not running:
-                    print(f"stopped at the CPU limit with {len(jobs)} runs to go")
-                    break
-                for result in [r for r in running if r.ready()]:
-                    running.remove(result)
-                    record = result.get()
-                    allowed -= record["cpu"]
-                    records.append(record)
-                    out.write(json.dumps(record) + "\n")
-                    out.flush()
-                time.sleep(0.05)
-    report(records)
+    report(spend(run, [] if args.report else jobs_of(lists, arms, args.seed), args.out, args.workers,
+                 args.max_cpu_minutes))
 
 
 if __name__ == "__main__":

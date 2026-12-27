@@ -29,7 +29,7 @@ nothing more.
 
 The error did fall, on 30 tasks and by more than 0.1 on 18, but as programs grew longer (four steps on 14 tasks against
 2) without coming to close the pairs. On 13 tasks the beam went through all four levels and had nothing left to try;
-on 19 it was still at its second. So time alone is not what is missing at this scale, and the vocabulary is the likelier
+on 18 it was still at its second. So time alone is not what is missing at this scale, and the vocabulary is the likelier
 lack. It is not shown that these tasks cannot be said: the beam keeps 12 positions a level, judged by closeness alone.
 
 Each run is a line of the output, written as it ends; a rerun does what is missing.

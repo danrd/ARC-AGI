@@ -19,6 +19,25 @@ symbolic/selectors.py), which is not changed after it:
 
 One seed and lists this size show a large effect or none: a task or two either way is what another seed gives.
 
+Result, seed 0, all 202 runs, 13.1 CPU minutes (data/experiments/runs/program_vocabulary_check.jsonl): no task gained
+and none lost.
+
+                                 new (30)         diag40 (40)      first31 (31)
+                              before   after     before   after    before   after
+    training pairs closed        0       0          1       1        27      27
+    test right after that        0       0          1       1        27      27
+    error left, mean           0.537   0.527      0.597   0.585     0.065   0.079
+    error fell / rose on           5 / 6              5 / 2             0 / 2
+    steps/s, median             2314    2522       3687    3589      4503    4312
+
+The new steps are 2-3% of the first ones and cost no speed that shows: on the 27 tasks both closed, the time to close is
+1.04 of what it was (a median). They are in the best program of 9 tasks of 101 and closed one of those, which the old
+steps closed as well. Where the error fell far it was a copy over a marker: 0.86 to 0.14 on 2c737e39 (`new`), 0.96 to
+0.68 on 3e980e27, neither closed. So these two are not what the search was lacking to close tasks, at 5 seconds; that
+they let programs be said that could not be before is shown only on the made-up tasks of the tests. In half of `new` the
+5 seconds ended before the first step had been tried in every wording (a median of 13 thousand of them), so for that
+list time is short too. `new` has been looked at now, and is no longer unseen for whatever is chosen next.
+
     python scripts/program_vocabulary_check.py --out runs.jsonl
     python scripts/program_vocabulary_check.py --out runs.jsonl --report
 """

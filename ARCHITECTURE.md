@@ -79,6 +79,7 @@ nothing.
 | comparing two prompt arms | `scripts/compare_llm_arms.py` |
 | which tasks each way of solving solves, and what they add to one another | `scripts/solved_by_source.py`, reading the files the measuring scripts write |
 | measuring the search over the dataset | `scripts/compare_reward_approaches.py`, `scripts/search_budget.py`, then `scripts/harvest_traces.py` |
+| whether the program search lacks time or actions | `scripts/program_search_budget.py`, results in `data/experiments/runs/program_search_budget.jsonl` |
 
 ## The packages
 
@@ -247,22 +248,22 @@ graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
   rl["rl (23)"]
-  scripts["scripts (25)"]
+  scripts["scripts (26)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (105)"]
+  tests["tests (106)"]
   utils["utils (3)"]
-  tests -->|120| rl
+  tests -->|122| rl
   tests -->|48| subsymbolic
   tests -->|44| symbolic
   tests -->|43| orchestration
   orchestration -->|32| subsymbolic
   tests -->|23| data
+  scripts -->|19| rl
   rl -->|17| symbolic
-  scripts -->|17| rl
   rl -->|13| data
+  tests -->|11| scripts
   scripts -->|10| data
-  tests -->|10| scripts
   scripts -->|9| symbolic
   orchestration -->|7| rl
   orchestration -->|7| symbolic
@@ -326,8 +327,8 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 3 |
-| `rl.program_search` | 1 |
+| `rl.program_env` | 5 |
+| `rl.program_search` | 2 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 18 |
@@ -344,6 +345,7 @@ graph TD
 | `scripts.kaggle_queue` | 0 |
 | `scripts.kaggle_worker` | 0 |
 | `scripts.module_map` | 0 |
+| `scripts.program_search_budget` | 1 |
 | `scripts.prompt_oracles` | 0 |
 | `scripts.prompt_variants` | 0 |
 | `scripts.rl_compare` | 3 |

@@ -17,23 +17,30 @@ What carries to the test is the program, not the policy that found it. So a
 policy may look at the training answers while it looks for one, and the
 observation shows them.
 
+Two more kinds of step are there to be switched on, and without them the
+env is what it was: `regions` lets the patches of background be named like
+objects and filled (symbolic/selectors.py), `copies` puts a copy of one
+object where another one says (rl/copies.py).
+
 Only tasks whose grids keep their shape: no action here changes it.
 """
 from __future__ import annotations
 
-from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
+from copy import deepcopy
+from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 import gymnasium
 import numpy as np
 
-from data.configs.env_configs import ALL_DIRECTIONS, TWO_OBJECTS_ACTION_TYPES
+from data.configs.env_configs import ALL_DIRECTIONS, COLORS_MAPPING, TWO_OBJECTS_ACTION_TYPES
 from rl.action_structure import DIRECTION_STEPS, parse_name
 from rl.arc_world import World
+from rl.copies import COPY_NAMES, copied
 from rl.search_hints import build_vocabulary, output_colours
 from rl.strokes import Areas, paint, parse_stroke, stroke_names
 from symbolic.cell_features import background as background_of
-from symbolic.selectors import LEVELS, SELECTOR_NAMES, SELECTORS, objects_of
-from symbolic.summaries import Cell2Obj
+from symbolic.objects_analysis import GridObject
+from symbolic.selectors import LEVELS, REGION_LEVELS, SELECTOR_NAMES, SELECTORS, Piece, pieces_of
 
 #: A cell past the edge of a grid smaller than the largest, in an observation.
 PAD = 10
@@ -74,11 +81,116 @@ def _not_measured(*_):
     """In place of GridObject.reinit_obj, see ProgramEnv._transformed."""
 
 
+class _Handed:
+    """A scene's objects as one step may see them: a copy of each, measured
+    when a transform takes it by number. A merge goes over all of them to
+    keep clear of the rest, reading only their cells, and gets the pieces
+    for those it has not taken."""
+
+    def __init__(self, scene: "Scene", level: int):
+        self.pieces = scene.pieces(level)
+        self._scene, self._level = scene, level
+        self.taken: Dict[int, GridObject] = {}
+
+    def __getitem__(self, index: int) -> GridObject:
+        if index not in self.taken:
+            self.taken[index] = deepcopy(self._scene.object(self._level, index))
+        return self.taken[index]
+
+    def cells(self) -> Dict[Tuple[int, int], int]:
+        return {cell: i for i, piece in enumerate(self.pieces) for cell in piece.coords}
+
+    def __iter__(self):
+        return (self.taken.get(i, piece) for i, piece in enumerate(self.pieces))
+
+
+class _Cells:
+    """cell -> the number of the object holding it, for a ray that asks what
+    it met. The first object as they are now: one that has had its turn
+    holds the cells of its ray too. (Handed a Cell2Obj, which cannot be
+    indexed, the transform goes over every object at every cell instead,
+    and comes to the same.)"""
+
+    def __init__(self, objects: _Handed):
+        self._objects = objects
+        self._was = objects.cells()
+
+    def __getitem__(self, cell) -> int:
+        taken = self._objects.taken
+        holders = [i for i, obj in taken.items() if cell in obj.coords]
+        if self._was.get(cell, -1) not in (-1, *taken):
+            holders.append(self._was[cell])
+        if not holders:
+            raise KeyError(cell)
+        return min(holders)
+
+
+#: How a grid is cut: a number of LEVELS or a word of REGION_LEVELS.
+Level = Union[int, str]
+
+
+#: The transforms that paint with the colours in their name and do nothing
+#: else with them: what they paint, and where, turns only on which cells are
+#: background. All but part_recolor paint with every colour named; its second
+#: one says which cells to repaint.
+PAINTERS = frozenset({
+    "recolor", "part_recolor", "outer_contour", "dense_outer_contour",
+    "color_inner_part", "color_inner_holes", "color_outer_holes",
+    "emission", "emission_with_turn_left_collision", "emission_with_turn_right_collision",
+    "emission_with_collision_stop", "emission_with_recolor_collision",
+    "emission_with_contour_collision", "emission_with_object_recolor",
+    "shortest_path", "background_shortest_path_left", "background_shortest_path_right",
+    "contour_connection"})
+
+
+class Pattern(NamedTuple):
+    """A name of `PAINTERS` with its colours taken out: "red_recolor" and
+    "blue_recolor" are one pattern with different paints."""
+    parts: Tuple[str, ...]
+    paints: Tuple[int, ...]
+
+    def named(self, paints: Sequence[int]) -> str:
+        words = [COLORS_MAPPING[paint] for paint in paints]
+        return "".join(part + word for part, word in zip(self.parts, (*words, "")))
+
+
+def pattern_of(name: str) -> Optional[Pattern]:
+    """None for a name whose colours are not just paint, or that has none."""
+    base, colours, _ = parse_name(name)
+    if base not in PAINTERS or not colours:
+        return None
+    if base == "part_recolor":
+        colours = colours[:1]
+    parts, rest = [], name
+    for colour in colours:
+        before, _, rest = rest.partition(COLORS_MAPPING[colour])
+        parts.append(before)
+    return Pattern((*parts, rest), tuple(colours))
+
+
+class Change(NamedTuple):
+    """What a transform did to a grid, to be done again in other colours:
+    cells by their place in the flat grid. `painted` holds the cells of each
+    paint, None for a paint that ended up nowhere."""
+    cells: np.ndarray
+    values: np.ndarray
+    painted: Tuple[Optional[np.ndarray], ...]
+
+    def on(self, grid, paints: Sequence[int]) -> np.ndarray:
+        after = grid.copy()
+        flat = after.reshape(-1)
+        flat[self.cells] = self.values
+        for cells, colour in zip(self.painted, paints):
+            if cells is not None:
+                flat[cells] = colour
+        return after
+
+
 class Action(NamedTuple):
     """One step of a program. `second` matters only to a transform of two
     objects, and is None otherwise."""
     name: str
-    level: int
+    level: Level
     first: str
     second: Optional[str] = None
 
@@ -91,19 +203,40 @@ class Scene:
         self.grid = np.asarray(grid)
         self.background = background
         self.areas = Areas(self.grid.shape, self.grid, background)
-        self._objects: Dict[int, list] = {}
-        self._picked: Dict[Tuple[int, str], Tuple[int, ...]] = {}
+        self._pieces: Dict[Level, list] = {}
+        self._objects: Dict[Tuple[int, int], GridObject] = {}
+        self._picked: Dict[Tuple[Level, str], Tuple[int, ...]] = {}
+        #: What transforms have done to this grid, see ProgramEnv._reused.
+        self.changes: Dict[tuple, Optional[Change]] = {}
+        self._absent: Optional[List[int]] = None
 
-    def objects(self, level: int) -> list:
-        if level not in self._objects:
-            self._objects[level] = objects_of(self.grid, self.background, level)
-        return self._objects[level]
+    def pieces(self, level: Level) -> List[Piece]:
+        if level not in self._pieces:
+            self._pieces[level] = pieces_of(self.grid, self.background, level)
+        return self._pieces[level]
 
-    def pick(self, level: int, selector: str) -> Tuple[int, ...]:
+    def object(self, level: int, index: int) -> GridObject:
+        """The same object measured in full, for a transform."""
+        key = (level, index)
+        if key not in self._objects:
+            self._objects[key] = self.pieces(level)[index].measured(
+                f"complex_{index}", self.grid, self.background)
+        return self._objects[key]
+
+    def pick(self, level: Level, selector: str) -> Tuple[int, ...]:
         key = (level, selector)
         if key not in self._picked:
-            self._picked[key] = SELECTORS[selector](self.objects(level))
+            self._picked[key] = SELECTORS[selector](self.pieces(level))
         return self._picked[key]
+
+
+    @property
+    def absent(self) -> List[int]:
+        """The colours this grid has nowhere, the background aside."""
+        if self._absent is None:
+            here = {self.background, *np.unique(self.grid).tolist()}
+            self._absent = [colour for colour in range(10) if colour not in here]
+        return self._absent
 
 
 #: Every training grid as it stands, in the task's order.
@@ -125,6 +258,17 @@ class ProgramEnv(gymnasium.Env):
     names: the transforms and strokes to choose from; the whole vocabulary
         in the colours of the training outputs if not given.
     max_steps: the longest program.
+    regions: patches of background can be named, at REGION_LEVELS, and
+        recoloured. That and nothing else: they are ground, with nothing in
+        them to move or to draw a stroke from, and recolouring keeps to
+        their cells and so to what bounds them.
+    copies: COPY_NAMES are part of the vocabulary. With `names` given it is
+        `names` that decides.
+    reuse: remember what a transform did to a grid. The same transform of the
+        same objects is then not run again, whatever words chose them and
+        whatever colours it paints with. The steps there are, their order and
+        the grids they lead to are the same with it and without; it only
+        costs less, and takes memory for each position until `forget`.
 
     The action is MultiDiscrete - (name, level, first selector, second
     selector) - so a policy can choose the parts from separate heads.
@@ -146,7 +290,8 @@ class ProgramEnv(gymnasium.Env):
     solve_reward = 1.0
 
     def __init__(self, pairs, test_inputs: Sequence = (), names: Optional[Sequence[str]] = None,
-                 max_steps: int = 6):
+                 max_steps: int = 6, regions: bool = False, copies: bool = False,
+                 reuse: bool = False):
         self.inputs = [np.asarray(inp) for inp, _ in pairs]
         self.targets = [np.asarray(out) for _, out in pairs]
         if not self.inputs:
@@ -154,17 +299,28 @@ class ProgramEnv(gymnasium.Env):
         for inp, out in zip(self.inputs, self.targets):
             if inp.shape != out.shape:
                 raise ValueError(f"no action changes a grid's shape, and a pair goes from {inp.shape} to {out.shape}")
-        self.names = list(names) if names is not None else self.vocabulary(test_inputs)
+        self.names = list(names) if names is not None else \
+            self.vocabulary(test_inputs) + (list(COPY_NAMES) if copies else [])
         self._index = {name: i for i, name in enumerate(self.names)}
         self.max_steps = max_steps
         self._strokes = {name: parse_stroke(name) for name in self.names}
-        self._two = {name: self._strokes[name] is None
+        self._copies = set(COPY_NAMES).intersection(self.names)
+        self._two = {name: name in self._copies or self._strokes[name] is None
                      and parse_name(name)[0] in TWO_OBJECTS_ACTION_TYPES for name in self.names}
+        self.levels: Tuple[Level, ...] = LEVELS + REGION_LEVELS if regions else LEVELS
+        #: The names that work on a patch of background, and what they paint.
+        self._fills = {name: colours[0] for name in self.names if regions
+                       for base, colours, _ in [parse_name(name)] if base == "recolor" and colours}
+        #: Which of the three lists of `wordings` can follow each name.
+        self.follows = np.array([1 if self._two[name] else 2 if name in self._fills else 0
+                                 for name in self.names], dtype=int)
+        self.reuse = reuse
+        self._patterns = {name: pattern_of(name) for name in self.names} if reuse else {}
         self._worlds: Dict[int, World] = {}
         self._distance = [max(int((i != o).sum()), 1) for i, o in zip(self.inputs, self.targets)]
 
         self.action_space = gymnasium.spaces.MultiDiscrete(
-            [len(self.names), len(LEVELS), len(SELECTOR_NAMES), len(SELECTOR_NAMES)])
+            [len(self.names), len(self.levels), len(SELECTOR_NAMES), len(SELECTOR_NAMES)])
         rows = max(grid.shape[0] for grid in self.inputs)
         columns = max(grid.shape[1] for grid in self.inputs)
         stack = gymnasium.spaces.Box(0, PAD, (len(self.inputs), rows, columns), np.uint8)
@@ -189,6 +345,12 @@ class ProgramEnv(gymnasium.Env):
 
     def start(self) -> Position:
         return tuple(Scene(grid, background_of(grid)) for grid in self.inputs)
+
+    def forget(self, position: Position):
+        """Drops what `reuse` remembers of a position no step will be taken
+        from again. It would be worked out anew if one were."""
+        for scene in position:
+            scene.changes.clear()
 
     def closeness(self, position: Position) -> List[float]:
         """Per pair, the share of the way from the input to the output: 1
@@ -216,60 +378,127 @@ class ProgramEnv(gymnasium.Env):
 
     def apply_to(self, scene: Scene, action: Action) -> Optional[np.ndarray]:
         """One step on one grid, None if the action names nothing there."""
+        if action.level in REGION_LEVELS:
+            return self._filled(scene, action)
         first = scene.pick(action.level, action.first)
         if not first:
             return None
         stroke = self._strokes[action.name]
-        objects = scene.objects(action.level)
         if stroke is not None:
-            masks = scene.areas.of(stroke.shape, action.level, first, objects)
-            return paint(scene.grid, stroke, [objects[i] for i in first], masks, scene.background)
+            pieces = scene.pieces(action.level)
+            masks = scene.areas.of(stroke.shape, action.level, first, pieces)
+            return paint(scene.grid, stroke, [pieces[i] for i in first], masks, scene.background)
         if action.name == "erase":
+            pieces = scene.pieces(action.level)
             after = scene.grid.copy()
             for i in first:
-                after[tuple(zip(*objects[i].coords))] = scene.background
+                after[tuple(zip(*pieces[i].coords))] = scene.background
             return after
+        if self.reuse and action.name not in self._copies:
+            return self._reused(scene, action, first)
+        slots = self._slots(scene, action, first)
+        if slots is None:
+            return None
+        if action.name in self._copies:
+            pieces = scene.pieces(action.level)
+            return copied(scene.grid, action.name, [(pieces[i], pieces[j]) for i, j in slots])
+        return self._transformed(scene, action.name, action.level, slots)
+
+    def _slots(self, scene, action, first) -> Optional[List[Tuple[int, int]]]:
+        """The objects of each run of a transform, by number; None if there
+        is nothing to run it on or too much."""
         if self._two[action.name]:
             slots = [(i, j) for i in first for j in scene.pick(action.level, action.second) if i != j]
             if not slots or len(slots) > MAX_APPLICATIONS:
                 return None
-        else:
-            slots = [(i, i) for i in first]
-            if len(slots) > 1:
-                action_type, _, direction = parse_name(action.name)
-                if action_type in ("directed_gravity", "shift_object") and direction in DIRECTION_STEPS:
-                    # Front-most object moves first along `(dx, dy)` so objects moving together do not jam
-                    # behind each other's pre-move positions.
-                    dx, dy = DIRECTION_STEPS[direction]
-                    slots.sort(key=lambda pair: -(
-                        dx * (objects[pair[0]].max_i if dx > 0 else objects[pair[0]].min_i)
-                        + dy * (objects[pair[0]].max_j if dy > 0 else objects[pair[0]].min_j)
-                    ))
-        return self._transformed(scene, action, objects, slots)
+            return slots
+        slots = [(i, i) for i in first]
+        if len(slots) > 1:
+            action_type, _, direction = parse_name(action.name)
+            if action_type in ("directed_gravity", "shift_object") and direction in DIRECTION_STEPS:
+                # Front-most object moves first along `(dx, dy)` so objects moving together do not jam
+                # behind each other's pre-move positions.
+                pieces = scene.pieces(action.level)
+                dx, dy = DIRECTION_STEPS[direction]
+                slots.sort(key=lambda pair: -(
+                    dx * (pieces[pair[0]].max_i if dx > 0 else pieces[pair[0]].min_i)
+                    + dy * (pieces[pair[0]].max_j if dy > 0 else pieces[pair[0]].min_j)
+                ))
+        return slots
 
-    def _transformed(self, scene, action, objects, slots):
+    def _reused(self, scene, action, first) -> Optional[np.ndarray]:
+        """`_transformed`, run only for what this grid has not seen done.
+
+        A pattern is run once, in colours the grid does not have, so that
+        what it painted can be told from the rest and painted over in any
+        others. Background is a colour apart: a second object may read what
+        the first one painted, and asks of a cell only whether it is
+        background. So that paint is left as it is, and a pattern painting
+        with it is another pattern.
+        """
+        pattern = self._patterns[action.name]
+        chosen = first, scene.pick(action.level, action.second) if self._two[action.name] else None
+        if pattern is None:
+            what, paints = action.name, ()
+        else:
+            paints = pattern.paints
+            what = pattern.parts, tuple(paint == scene.background for paint in paints)
+            if len(scene.absent) < len(paints):
+                what, paints = action.name, ()
+        key = (what, action.level, *chosen)
+        if key not in scene.changes:
+            slots = self._slots(scene, action, first)
+            marks = [paint if paint == scene.background else mark for paint, mark in zip(paints, scene.absent)]
+            after = None if slots is None else self._transformed(
+                scene, pattern.named(marks) if paints else action.name, action.level, slots)
+            scene.changes[key] = None if after is None else self._change(scene, after, marks)
+        change = scene.changes[key]
+        return None if change is None else change.on(scene.grid, paints)
+
+    @staticmethod
+    def _change(scene, after, marks) -> Change:
+        flat = after.reshape(-1)
+        rest = flat != scene.grid.reshape(-1)
+        painted = []
+        for mark in marks:
+            cells = np.flatnonzero(flat == mark) if mark != scene.background else ()
+            painted.append(cells if len(cells) else None)
+            if len(cells):
+                rest[cells] = False
+        cells = np.flatnonzero(rest)
+        return Change(cells, flat[cells], tuple(painted))
+
+    def _filled(self, scene, action) -> Optional[np.ndarray]:
+        picked = scene.pick(action.level, action.first) if action.name in self._fills else ()
+        if not picked:
+            return None
+        grid = scene.grid.copy()
+        for i in picked:
+            grid[tuple(zip(*scene.pieces(action.level)[i].coords))] = self._fills[action.name]
+        return grid
+
+    def _transformed(self, scene, name: str, level: int, slots) -> np.ndarray:
         """The transform run over the objects one after another, each run on
         the grid the last one left. World changes the objects it is handed,
-        so it is handed copies - of all of them where a transform may reach
-        past the two it was given."""
+        so it is handed copies (_Handed)."""
         world = self._worlds.get(scene.background)
         if world is None:
             world = self._worlds[scene.background] = World(
                 objects=[], actions_dict=dict(enumerate(self.names)), font_color=scene.background)
-        add, transform = world.parse_action([self._index[action.name]])
-        reaches_others = "object_recolor" in action.name
-        touched = range(len(objects)) if reaches_others else {i for pair in slots for i in pair}
-        objects = list(objects)
-        for i in touched:
-            objects[i] = objects[i].__deepcopy__()
-            if transform.startswith("emission") and not reaches_others:
-                # A ray ends by measuring its object anew, ray and all, for
-                # an env that goes on with that object. Here the grid is cut
-                # again and nothing reads it, and it was most of a search's
-                # time.
+        add, transform = world.parse_action([self._index[name]]) if name in self._index else world.parse_name(name)
+        # A transform ends by measuring its object anew, for an env that
+        # goes on with that object. Here the grid is cut again after the
+        # step, so nothing reads it when the object has had its only turn.
+        only_turn = len(slots) == 1 or all(i == j for i, j in slots)
+        objects = _Handed(scene, level)
+        cells = None
+        if "object_recolor" in name:
+            # The ray recolours what it meets, which may be next in line.
+            only_turn = len(slots) == 1
+            cells = _Cells(objects)
+        for i in {i for pair in slots for i in pair}:
+            if only_turn:
                 objects[i].reinit_obj = _not_measured
-        cells = Cell2Obj({cell: i for i, obj in enumerate(objects) for cell in obj.coords}) \
-            if reaches_others else None
         grid = scene.grid
         for i, j in slots:
             in_place = turned(grid, objects[i], TURNS[transform], scene.background) if transform in TURNS else None
@@ -277,21 +506,23 @@ class ProgramEnv(gymnasium.Env):
                 if in_place is None else in_place
         return grid
 
-    def meanings(self, position: Position, level: int) -> Dict[tuple, List[str]]:
+    def meanings(self, position: Position, level: Level) -> Dict[tuple, List[str]]:
         """The different things a selector can mean here - the cells of the
         objects it picks, in every grid - each with every word for it."""
         found: Dict[tuple, List[str]] = {}
         for selector in SELECTOR_NAMES:
             picked = [scene.pick(level, selector) for scene in position]
             if all(picked):
-                cells = tuple(tuple(scene.objects(level)[i].coords for i in chosen)
+                cells = tuple(tuple(scene.pieces(level)[i].coords for i in chosen)
                               for scene, chosen in zip(position, picked))
                 found.setdefault(cells, []).append(selector)
         return found
 
-    def wordings(self, position: Position) -> Tuple[List[tuple], List[tuple]]:
+    def wordings(self, position: Position) -> Tuple[List[tuple], List[tuple], List[tuple]]:
         """What can follow a name here: (level, selector) for a step on one
-        object at a time, (level, selector, selector) for one on two. Each
+        object at a time, (level, selector, selector) for one on two, and
+        for one that fills regions those of the first list with the regions
+        after them. `follows` says which list is a name's. Each
         meaning once - in most grids many words name the same objects, and
         trying every word would be the same step over again. `synonyms`
         gives the words that were left out."""
@@ -303,16 +534,20 @@ class ProgramEnv(gymnasium.Env):
                 ones.setdefault(cells, (level, words[0]))
                 for others, more in meanings.items():
                     # One object against itself is no pair, in any grid.
-                    if any(len(set(a) | set(b)) < 2 for a, b in zip(cells, others)):
+                    if any(len(a) == 1 and a == b for a, b in zip(cells, others)):
                         continue
                     twos.setdefault((cells, others), (level, words[0], more[0]))
-        return list(ones.values()), list(twos.values())
+        fills = dict(ones)
+        for level in self.levels[len(LEVELS):]:
+            for cells, words in self.meanings(position, level).items():
+                fills.setdefault(cells, (level, words[0]))
+        return list(ones.values()), list(twos.values()), list(fills.values())
 
     def choices(self, position: Position) -> Iterator[Action]:
         """Every different step that means something in all the grids."""
-        ones, twos = self.wordings(position)
-        for name in self.names:
-            for words in twos if self._two[name] else ones:
+        wordings = self.wordings(position)
+        for name, kind in zip(self.names, self.follows):
+            for words in wordings[kind]:
                 yield Action(name, *words)
 
     def synonyms(self, position: Position, action: Action) -> List[Action]:
@@ -323,7 +558,7 @@ class ProgramEnv(gymnasium.Env):
         wanted = self.meanings(position, action.level)
         first = next(cells for cells, words in wanted.items() if action.first in words)
         second = next((cells for cells, words in wanted.items() if action.second in words), None)
-        for level in LEVELS:
+        for level in self.levels if action.name in self._fills else LEVELS:
             meanings = self.meanings(position, level)
             for word in meanings.get(first, ()):
                 same += [Action(action.name, level, word, other)
@@ -345,13 +580,13 @@ class ProgramEnv(gymnasium.Env):
 
     def encode(self, action: Action) -> np.ndarray:
         second = action.second if action.second is not None else SELECTOR_NAMES[0]
-        return np.array([self._index[action.name], LEVELS.index(action.level),
+        return np.array([self._index[action.name], self.levels.index(action.level),
                          SELECTOR_NAMES.index(action.first), SELECTOR_NAMES.index(second)])
 
     def decode(self, action) -> Action:
         name, level, first, second = (int(part) for part in action)
         name = self.names[name]
-        return Action(name, LEVELS[level], SELECTOR_NAMES[first],
+        return Action(name, self.levels[level], SELECTOR_NAMES[first],
                       SELECTOR_NAMES[second] if self._two[name] else None)
 
     def _stack(self, grids) -> np.ndarray:

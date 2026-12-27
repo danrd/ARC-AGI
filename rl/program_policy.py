@@ -23,17 +23,18 @@ import torch.nn.functional as F
 
 from data.configs.env_configs import ALL_DIRECTIONS, COLORS_MAPPING
 from rl.action_structure import parse_name
-from rl.program_env import Action, Position, ProgramEnv
+from rl.copies import COPY_NAMES
+from rl.program_env import Action, Level, Position, ProgramEnv
 from rl.program_search import family_of
 from rl.search_hints import build_vocabulary
 from rl.strokes import parse_stroke, stroke_names
-from symbolic.selectors import LEVELS, SELECTOR_NAMES
+from symbolic.selectors import LEVELS, REGION_LEVELS, SELECTOR_NAMES
 
 
 def _all_families() -> Tuple[str, ...]:
     all_colours = [COLORS_MAPPING[i] for i in range(10)]
     vocab = [n for n in build_vocabulary(all_colours, ALL_DIRECTIONS, sources=all_colours).values() if n != "submit"]
-    vocab += ["erase"] + stroke_names(all_colours)
+    vocab += ["erase", *COPY_NAMES] + stroke_names(all_colours)
     return tuple(sorted({family_of(n) for n in vocab}))
 
 
@@ -46,10 +47,11 @@ DIRECTION_INDEX: Dict[str, int] = {d: i for i, d in enumerate(DIRECTIONS)}
 #: 0 = not a stroke, 1 = stroke in front (behind=False), 2 = stroke behind (behind=True)
 N_BEHIND = 3
 
-LEVEL_INDEX: Dict[int, int] = {lv: i for i, lv in enumerate(LEVELS)}
+ALL_LEVELS: Tuple[Level, ...] = (*LEVELS, *REGION_LEVELS)
+LEVEL_INDEX: Dict[Level, int] = {lv: i for i, lv in enumerate(ALL_LEVELS)}
 SELECTOR_INDEX: Dict[str, int] = {name: i for i, name in enumerate(SELECTOR_NAMES)}
 
-PAIR_FEATURE_DIM = 35
+PAIR_FEATURE_DIM = 37
 STATE_DIM = PAIR_FEATURE_DIM * 3
 
 
@@ -59,7 +61,7 @@ class NodePrior:
     family: Dict[str, float]
     direction: Dict[str, float]
     behind: Tuple[float, float, float]
-    level: Dict[int, float]
+    level: Dict[Level, float]
     first: Dict[str, float]
     second: Dict[str, float]
     value: float
@@ -184,16 +186,25 @@ def _pair_features(scene, inp: np.ndarray, target: np.ndarray, init_dist: int) -
     else:
         in_bbox = same_row = same_col = adj_fg = enc_lr = enc_ud = 0.0
 
-    # Object-level summary (cached inside Scene)
-    objs1 = scene.objects(1)
-    objs2 = scene.objects(2)
+    # Object- and region-level summary (cached inside Scene)
+    objs1 = scene.pieces(1)
+    objs2 = scene.pieces(2)
     n_o1 = min(len(objs1), 40) / 20.0
     n_o2 = min(len(objs2), 40) / 20.0
     multi_o1 = float(len(objs1) > 1)
     multi_o2 = float(len(objs2) > 1)
-    has_holes = float(any(len(o.inner_holes) > 0 for o in objs1))
+    has_holes = float(any(o.holes > 0 for o in objs1))
     has_single = float(any(o.size == 1 for o in objs1))
     has_odd_col = float(bool(scene.pick(2, "odd_colour")))
+    enc = scene.pieces("enclosed")
+    n_enc = min(len(enc), 20) / 10.0
+    if enc and n_wrong:
+        enc_mask = np.zeros((h, w), dtype=bool)
+        for region in enc:
+            enc_mask[tuple(zip(*region.coords))] = True
+        wrong_in_enc = float((wrong & enc_mask).sum()) / wrong_denom
+    else:
+        wrong_in_enc = 0.0
 
     changed_so_far = float((grid != inp).mean())
     return np.array([
@@ -231,6 +242,8 @@ def _pair_features(scene, inp: np.ndarray, target: np.ndarray, init_dist: int) -
         has_holes,
         has_single,
         has_odd_col,
+        n_enc,
+        wrong_in_enc,
         changed_so_far,
     ], dtype=np.float32)
 
@@ -258,7 +271,7 @@ class ProgramPriorNet(nn.Module):
         self.family_head = nn.Linear(hidden, len(FAMILIES))
         self.direction_head = nn.Linear(hidden, len(DIRECTIONS))
         self.behind_head = nn.Linear(hidden, N_BEHIND)
-        self.level_head = nn.Linear(hidden, len(LEVELS))
+        self.level_head = nn.Linear(hidden, len(ALL_LEVELS))
         self.first_head = nn.Linear(hidden, len(SELECTOR_NAMES))
         self.second_head = nn.Linear(hidden, len(SELECTOR_NAMES))
         self.value_head = nn.Linear(hidden, 1)
@@ -304,7 +317,7 @@ class ProgramPriorNet(nn.Module):
             family={name: float(p_fam[i]) for i, name in enumerate(FAMILIES)},
             direction={d: float(p_dir[i]) for i, d in enumerate(DIRECTIONS)},
             behind=(float(p_beh[0]), float(p_beh[1]), float(p_beh[2])),
-            level={lv: float(p_lvl[i]) for i, lv in enumerate(LEVELS)},
+            level={lv: float(p_lvl[i]) for i, lv in enumerate(ALL_LEVELS)},
             first={name: float(p_fst[i]) for i, name in enumerate(SELECTOR_NAMES)},
             second={name: float(p_snd[i]) for i, name in enumerate(SELECTOR_NAMES)},
             value=val,
@@ -415,6 +428,7 @@ def save_prior(net: ProgramPriorNet, path: Path, metadata: Optional[dict] = None
         "state_dim": net.state_dim,
         "hidden": net.hidden,
         "families": FAMILIES,
+        "levels": ALL_LEVELS,
         "selectors": SELECTOR_NAMES,
         "metadata": metadata or {},
     }, path)

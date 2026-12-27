@@ -59,7 +59,7 @@ nothing.
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
-| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`). Searched by `rl/program_search.py`: `mcts_search`, and `beam_search` to compare it with. No policy is trained on it yet |
+| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`) and copies of one object at another (`rl/copies.py`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`), guided by `rl/program_policy.py` (`ProgramPriorNet`, trained by `scripts/train_program_prior.py`) |
 | the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
@@ -79,6 +79,9 @@ nothing.
 | comparing two prompt arms | `scripts/compare_llm_arms.py` |
 | which tasks each way of solving solves, and what they add to one another | `scripts/solved_by_source.py`, reading the files the measuring scripts write |
 | measuring the search over the dataset | `scripts/compare_reward_approaches.py`, `scripts/search_budget.py`, then `scripts/harvest_traces.py` |
+| whether the program search lacks time or actions | `scripts/program_search_budget.py`, results in `data/experiments/runs/program_search_budget.jsonl` |
+| what filling regions and copying objects add to it | `scripts/program_vocabulary_check.py`, results in `data/experiments/runs/program_vocabulary_check.jsonl` |
+| what not working a transform out twice is worth to it (`reuse`) | `scripts/program_reuse_check.py`, results in `data/experiments/runs/program_reuse_check.jsonl` |
 
 ## The packages
 
@@ -246,24 +249,24 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
-  rl["rl (24)"]
-  scripts["scripts (26)"]
+  rl["rl (25)"]
+  scripts["scripts (29)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (106)"]
+  tests["tests (110)"]
   utils["utils (3)"]
-  tests -->|123| rl
+  tests -->|131| rl
   tests -->|48| subsymbolic
-  tests -->|45| symbolic
+  tests -->|46| symbolic
   tests -->|43| orchestration
   orchestration -->|32| subsymbolic
+  scripts -->|23| rl
   tests -->|23| data
-  scripts -->|20| rl
-  rl -->|19| symbolic
+  rl -->|18| symbolic
   rl -->|14| data
+  tests -->|13| scripts
   scripts -->|11| data
-  tests -->|10| scripts
-  scripts -->|9| symbolic
+  scripts -->|10| symbolic
   orchestration -->|7| rl
   orchestration -->|7| symbolic
   scripts -->|6| subsymbolic
@@ -312,23 +315,24 @@ graph TD
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
-| `rl.action_structure` | 7 |
+| `rl.action_structure` | 9 |
 | `rl.arc_env` | 15 |
 | `rl.arc_hp_search` | 1 |
 | `rl.arc_task` | 46 |
-| `rl.arc_transformators` | 5 |
+| `rl.arc_transformators` | 6 |
 | `rl.arc_world` | 5 |
 | `rl.callbacks` | 3 |
 | `rl.coordinate_search` | 4 |
+| `rl.copies` | 4 |
 | `rl.evaluation` | 5 |
 | `rl.features` | 10 |
 | `rl.mcts` | 10 |
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 6 |
+| `rl.program_env` | 10 |
 | `rl.program_policy` | 2 |
-| `rl.program_search` | 4 |
+| `rl.program_search` | 7 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 19 |
@@ -345,6 +349,9 @@ graph TD
 | `scripts.kaggle_queue` | 0 |
 | `scripts.kaggle_worker` | 0 |
 | `scripts.module_map` | 0 |
+| `scripts.program_reuse_check` | 0 |
+| `scripts.program_search_budget` | 2 |
+| `scripts.program_vocabulary_check` | 0 |
 | `scripts.prompt_oracles` | 0 |
 | `scripts.prompt_variants` | 0 |
 | `scripts.rl_compare` | 3 |
@@ -382,12 +389,12 @@ graph TD
 | `symbolic.grid_transforms` | 1 |
 | `symbolic.invariants` | 5 |
 | `symbolic.objects_analysis` | 21 |
-| `symbolic.patterns` | 7 |
+| `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 5 |
-| `symbolic.summaries` | 13 |
+| `symbolic.selectors` | 7 |
+| `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
 | `symbolic.utils` | 11 |
@@ -400,7 +407,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (19):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (18):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

@@ -5,6 +5,7 @@ import numpy as np
 
 from rl.program_env import Action, ProgramEnv
 from rl.program_policy import (
+    ALL_LEVELS,
     DIRECTIONS,
     FAMILIES,
     STATE_DIM,
@@ -16,7 +17,7 @@ from rl.program_policy import (
     train_prior,
 )
 from rl.program_search import mcts_search
-from symbolic.selectors import LEVELS, SELECTOR_NAMES
+from symbolic.selectors import SELECTOR_NAMES
 
 
 def grid(*rows):
@@ -42,13 +43,19 @@ def test_position_features_shape_and_finiteness():
 def test_action_targets_covers_object_and_stroke_actions():
     f, d, b, lv, fst, snd = action_targets(Action("red_recolor", 1, "largest"))
     assert FAMILIES[f] == "recolor" and DIRECTIONS[d] == "none" and b == 0
-    assert LEVELS[lv] == 1 and SELECTOR_NAMES[fst] == "largest" and snd == -1
+    assert ALL_LEVELS[lv] == 1 and SELECTOR_NAMES[fst] == "largest" and snd == -1
 
     f2, d2, b2, lv2, fst2, snd2 = action_targets(Action("blue_stroke_ring_behind", 2, "smallest"))
     assert FAMILIES[f2] == "stroke_ring" and d2 == 0 and b2 == 2 and snd2 == -1
 
     f3, d3, b3, _, _, snd3 = action_targets(Action("swap", 1, "left", "right"))
     assert FAMILIES[f3] == "swap" and b3 == 0 and SELECTOR_NAMES[snd3] == "right"
+
+    f4, d4, b4, lv4, fst4, snd4 = action_targets(Action("red_recolor", "enclosed", "largest"))
+    assert FAMILIES[f4] == "recolor" and ALL_LEVELS[lv4] == "enclosed" and snd4 == -1
+
+    f5, d5, b5, lv5, fst5, snd5 = action_targets(Action("copy_beside_N", 1, "largest", "smallest"))
+    assert FAMILIES[f5] == "copy_beside" and DIRECTIONS[d5] == "N" and SELECTOR_NAMES[snd5] == "smallest"
 
 
 def test_prior_net_trains_saves_loads_and_guides_mcts(tmp_path):

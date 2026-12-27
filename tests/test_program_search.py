@@ -54,6 +54,18 @@ class TestBoth:
         found = search(env, 5, rng=np.random.default_rng(0))
         assert found.steps == len(applied) == 5
 
+    def test_stop_at_the_seconds(self, search, monkeypatch):
+        env = task(*TWO_STEPS)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        clock = iter(np.arange(0, 1000, 0.5))
+        monkeypatch.setattr("rl.program_search.time.process_time", lambda: float(next(clock)))
+        found = search(env, seconds=10, rng=np.random.default_rng(0))
+        assert 10 <= found.seconds <= 11 and 0 < found.steps <= 20
+
+    def test_no_budget_is_an_error(self, search):
+        with pytest.raises(ValueError):
+            search(task(RECOLOR))
+
     def test_one_seed_is_one_search(self, search):
         env = task(*TWO_STEPS)
         first, second = (search(env, 300, rng=np.random.default_rng(3)) for _ in range(2))
@@ -73,6 +85,46 @@ class TestBoth:
     def test_pairs_closed_already_need_no_steps(self, search):
         found = search(task(), 10)
         assert found.solved and found.program == [] and found.steps == 0
+
+
+class TestTheBeamsMemory:
+    def recorded(self, env, steps, **options):
+        """The steps a beam tries, in order."""
+        tried, apply = [], env.apply
+        env.apply = lambda position, action: tried.append((position_key(position), action)) or apply(position, action)
+        found = beam_search(env, steps, rng=np.random.default_rng(1), **options)
+        env.apply = apply
+        return tried, found
+
+    def test_without_it_the_order_is_the_plain_shuffle(self):
+        env = task(*TWO_STEPS)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        choices = list(env.choices(env.start()))
+        order = np.random.default_rng(1).permutation(len(choices))
+        tried, _ = self.recorded(env, len(choices))
+        assert [action for _, action in tried] == [choices[i] for i in order]
+
+    def test_with_it_a_position_still_has_every_step_tried_once(self):
+        env = task(*TWO_STEPS)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        choices = list(env.choices(env.start()))
+        tried, _ = self.recorded(env, len(choices), names=NameRecord(env.names))
+        assert sorted(tried, key=str) == sorted(((position_key(env.start()), action) for action in choices), key=str)
+
+    def test_it_finds_programs_and_counts_what_it_tried(self):
+        env = task(*TWO_STEPS)
+        names = NameRecord(env.names)
+        tried, found = self.recorded(env, 3000, names=names)
+        assert found.solved
+        assert names.total == names.tried.sum() == found.steps == len(tried)
+
+    def test_a_name_that_helps_is_tried_ahead_of_one_that_harms(self):
+        env = task(RECOLOR, names=["red_recolor", "green_stroke_row"], max_steps=1)
+        names = NameRecord(env.names, c=0.0)
+        names.record("red_recolor", 0.5)
+        names.record("green_stroke_row", 0.0)
+        tried, found = self.recorded(env, 100, names=names)
+        assert found.solved and {action.name for _, action in tried} == {"red_recolor"}
 
 
 class TestTheTree:
@@ -108,23 +160,32 @@ class TestTheTree:
     def test_every_step_of_a_node_is_taken_once(self):
         env = task(*TWO_STEPS)
         node, rng, taken = ProgramNode(env.start(), 0.0), np.random.default_rng(0), []
-        while names := node.names_left(env):
-            taken.append(node.take(env, names[0], rng))
+        while node.names_left(env).any():
+            taken.append(node.take(env, int(np.flatnonzero(node.names_left(env))[0]), rng))
         assert sorted(taken, key=str) == sorted(env.choices(env.start()), key=str)
 
 
 class TestNameRecord:
     def test_a_name_never_tried_comes_first(self):
-        names = NameRecord()
+        names = NameRecord(["good", "new"])
         names.record("good", 0.9)
-        assert names.score("new") == math.inf > names.score("good")
+        assert names.scores()[1] == math.inf > names.scores()[0]
 
     def test_a_name_that_helped_beats_one_that_did_not(self):
-        names = NameRecord()
+        names = NameRecord(["good", "bad"])
         for _ in range(5):
             names.record("good", 0.3)
             names.record("bad", -0.8)
-        assert names.score("good") > names.score("bad") >= 0
+        good, bad = names.scores()
+        assert good > bad >= 0
+
+    def test_the_best_is_chosen_among_those_still_open(self):
+        names = NameRecord(["good", "bad"])
+        names.record("good", 0.3)
+        names.record("bad", 0.0)
+        rng = np.random.default_rng(0)
+        assert names.best(np.array([True, True]), rng) == 0
+        assert names.best(np.array([False, True]), rng) == 1
 
     def test_family_of_groups_colours_and_directions_but_separates_stroke_shapes(self):
         assert family_of("red_recolor") == family_of("blue_recolor") == "recolor"

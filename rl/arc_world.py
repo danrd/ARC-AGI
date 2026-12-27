@@ -58,10 +58,10 @@ class World:
         # are fixed for the life of the World and there are under a hundred
         # of them, against ~117k parses in a single MCTS search - the same
         # string split and dict lookup, repeated.
-        self._parsed_actions = {index: self._parse_name(name)
+        self._parsed_actions = {index: self.parse_name(name)
                                  for index, name in self.actions_dict.items()}
 
-    def _parse_name(self, name):
+    def parse_name(self, name):
         """(add, transform) for one action name. A leading colour word names
         the colour the transform paints with and is stripped off; without
         one, `add` stays -1 and any branch that paints is expected not to be

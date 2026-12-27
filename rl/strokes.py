@@ -15,8 +15,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from data.configs.env_configs import COLORS_MAPPING
-from symbolic.objects_analysis import GridObject
-from symbolic.selectors import main_colour
+from symbolic.selectors import Piece
 
 SHAPES = ("box", "inside", "ring", "border", "row", "column", "cross",
           "up", "down", "left", "right",
@@ -67,7 +66,7 @@ def _diagonal(mask, row, column, down, right):
         row, column = row + down, column + right
 
 
-def _ray(mask: np.ndarray, obj: GridObject, dr: int, dc: int, grid: Optional[np.ndarray], background: int):
+def _ray(mask: np.ndarray, obj: Piece, dr: int, dc: int, grid: Optional[np.ndarray], background: int):
     """Project from the leading edge of `obj` along `(dr, dc)` until hitting a non-background cell or grid edge."""
     rows, cols = mask.shape
     edge: Dict[int, int] = {}
@@ -91,7 +90,7 @@ def _ray(mask: np.ndarray, obj: GridObject, dr: int, dc: int, grid: Optional[np.
                 c += dc
 
 
-def area(shape: str, obj: GridObject, others: Sequence[GridObject], grid_shape,
+def area(shape: str, obj: Piece, others: Sequence[Piece], grid_shape,
          grid: Optional[np.ndarray] = None, background: int = 0) -> np.ndarray:
     """The cells of one stroke, as a mask. `others` are the objects selected
     along with `obj`, which the gap strokes look at; `grid` and `background`
@@ -141,18 +140,18 @@ def area(shape: str, obj: GridObject, others: Sequence[GridObject], grid_shape,
                   (right if across > 0 else left) + across, down, across)
     elif shape in ("gap_across", "same_gap_across"):
         same_only = shape == "same_gap_across"
-        my_col = (main_colour(obj, grid) if grid is not None else obj.color_numbers) if same_only else None
+        my_col = obj.main_colour if same_only else None
         for other in others:
             if other.min_j > right and other.min_i <= bottom and other.max_i >= top:
-                if same_only and (main_colour(other, grid) if grid is not None else other.color_numbers) != my_col:
+                if same_only and other.main_colour != my_col:
                     continue
                 mask[max(top, other.min_i):min(bottom, other.max_i) + 1, right + 1:other.min_j] = True
     elif shape in ("gap_down", "same_gap_down"):
         same_only = shape == "same_gap_down"
-        my_col = (main_colour(obj, grid) if grid is not None else obj.color_numbers) if same_only else None
+        my_col = obj.main_colour if same_only else None
         for other in others:
             if other.min_i > bottom and other.min_j <= right and other.max_j >= left:
-                if same_only and (main_colour(other, grid) if grid is not None else other.color_numbers) != my_col:
+                if same_only and other.main_colour != my_col:
                     continue
                 mask[bottom + 1:other.min_i, max(left, other.min_j):min(right, other.max_j) + 1] = True
     else:
@@ -170,7 +169,7 @@ class Areas:
         self.background = background
         self._masks: Dict[tuple, list] = {}
 
-    def of(self, shape: str, level: int, picked: tuple, objects: Sequence[GridObject]) -> list:
+    def of(self, shape: str, level: int, picked: tuple, objects: Sequence[Piece]) -> list:
         key = (shape, level, picked)
         if key not in self._masks:
             chosen = [objects[i] for i in picked]
@@ -179,7 +178,7 @@ class Areas:
         return self._masks[key]
 
 
-def paint(grid, stroke: Stroke, objects: Sequence[GridObject], masks, background: int) -> np.ndarray:
+def paint(grid, stroke: Stroke, objects: Sequence[Piece], masks, background: int) -> np.ndarray:
     """A copy of `grid` with the stroke drawn from each object in turn.
 
     `behind` is read off the grid as it was before the step, so the order of
@@ -188,6 +187,6 @@ def paint(grid, stroke: Stroke, objects: Sequence[GridObject], masks, background
     painted = grid.copy()
     free = grid == background
     for obj, mask in zip(objects, masks):
-        colour = main_colour(obj, grid) if stroke.colour is None else stroke.colour
+        colour = obj.main_colour if stroke.colour is None else stroke.colour
         painted[mask & free if stroke.behind else mask] = colour
     return painted

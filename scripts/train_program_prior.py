@@ -48,11 +48,11 @@ def same_shape_tasks(split: str, dataset: str = "ARC"):
 
 
 def _harvest_one(args):
-    tid, ch, sol_list, steps, seed, puct_c, value_weight, temperature, floor = args
+    tid, ch, sol_list, steps, seconds, seed, puct_c, value_weight, temperature, floor, env_opts = args
     pairs = [(p["input"], p["output"]) for p in ch["train"]]
     test_ins = [np.asarray(t["input"]) for t in ch["test"]]
     truths = [np.asarray(s) for s in sol_list]
-    env = ProgramEnv(pairs, test_inputs=test_ins)
+    env = ProgramEnv(pairs, test_inputs=test_ins, **env_opts)
 
     prior_fn = (None if _WORKER_PRIOR is None
                 else (lambda e, p: _WORKER_PRIOR.predict(e, p, temperature=temperature, floor=floor)))
@@ -64,7 +64,7 @@ def _harvest_one(args):
             gains.append((after - before, pos, action, after))
 
     found = mcts_search(
-        env, steps=steps, rng=np.random.default_rng(seed),
+        env, steps=steps, seconds=seconds, rng=np.random.default_rng(seed),
         prior_fn=prior_fn, value_weight=value_weight, puct_c=puct_c, on_step=on_step,
     )
 
@@ -133,16 +133,16 @@ def _harvest_one(args):
 
 
 def _eval_one(args):
-    ds, tid, ch, sol_list, steps, seed, puct_c, value_weight, temperature, floor = args
+    ds, tid, ch, sol_list, steps, seconds, seed, puct_c, value_weight, temperature, floor, env_opts = args
     pairs = [(p["input"], p["output"]) for p in ch["train"]]
     test_ins = [np.asarray(t["input"]) for t in ch["test"]]
     truths = [np.asarray(s) for s in sol_list]
     t0 = time.time()
-    env = ProgramEnv(pairs, test_inputs=test_ins)
+    env = ProgramEnv(pairs, test_inputs=test_ins, **env_opts)
     prior_fn = (None if _WORKER_PRIOR is None
                 else (lambda e, p: _WORKER_PRIOR.predict(e, p, temperature=temperature, floor=floor)))
     found = mcts_search(
-        env, steps=steps, rng=np.random.default_rng(seed),
+        env, steps=steps, seconds=seconds, rng=np.random.default_rng(seed),
         prior_fn=prior_fn, value_weight=value_weight, puct_c=puct_c,
     )
     rec = {
@@ -169,6 +169,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--rounds", type=int, default=2, help="Expert-iteration rounds on ARC-1 training")
     parser.add_argument("--steps", type=int, default=1500, help="MCTS step budget per task")
+    parser.add_argument("--seconds", type=float, default=None, help="Optional CPU seconds budget per task")
+    parser.add_argument("--no-regions", action="store_true", help="Disable background region filling")
+    parser.add_argument("--no-copies", action="store_true", help="Disable object copying steps")
+    parser.add_argument("--no-reuse", action="store_true", help="Disable transform memoization")
     parser.add_argument("--workers", type=int, default=max(1, min(os.cpu_count() or 4, 8)))
     parser.add_argument("--puct-c", type=float, default=0.8)
     parser.add_argument("--value-weight", type=float, default=0.0)
@@ -180,12 +184,14 @@ def main():
     parser.add_argument("--eval-out", default=None, help="Optional JSON path for ARC-1 & ARC-2 evaluation records")
     args = parser.parse_args()
 
+    env_opts = {"regions": not args.no_regions, "copies": not args.no_copies, "reuse": not args.no_reuse}
     out_path = Path(args.out)
     prior_path: Optional[str] = str(out_path) if args.eval_only else None
 
     if not args.eval_only:
         train_tasks = same_shape_tasks("training", "ARC")
-        print(f"ARC-1 training same-shape tasks: {len(train_tasks)} | workers={args.workers} | steps={args.steps}", flush=True)
+        print(f"ARC-1 training same-shape tasks: {len(train_tasks)} | workers={args.workers} | "
+              f"steps={args.steps} | opts={env_opts}", flush=True)
 
         # Fixed 85/15 task-level split inside ARC-1 training for early stopping
         val_tasks = set(tid for i, (tid, _, _) in enumerate(train_tasks) if i % 7 == 0)
@@ -195,7 +201,8 @@ def main():
 
         for r in range(args.rounds):
             t0 = time.time()
-            work = [(tid, ch, sol, args.steps, r, args.puct_c, args.value_weight, args.temperature, args.floor)
+            work = [(tid, ch, sol, args.steps, args.seconds, r, args.puct_c, args.value_weight,
+                     args.temperature, args.floor, env_opts)
                     for tid, ch, sol in train_tasks]
             tr_solved = ok1 = ok2 = 0
             closes = []
@@ -239,8 +246,8 @@ def main():
         eval_work = []
         for ds in ("ARC", "ARC2"):
             for tid, ch, sol in same_shape_tasks("evaluation", ds):
-                eval_work.append((ds, tid, ch, sol, args.steps, 0, args.puct_c, args.value_weight,
-                                  args.temperature, args.floor))
+                eval_work.append((ds, tid, ch, sol, args.steps, args.seconds, 0, args.puct_c,
+                                  args.value_weight, args.temperature, args.floor, env_opts))
         t_ev = time.time()
         eval_records = []
         with ProcessPoolExecutor(args.workers, initializer=_init_worker, initargs=(prior_path,)) as pool:

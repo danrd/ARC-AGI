@@ -18,6 +18,19 @@ Protocol, fixed before the run:
   steps and seconds to the end.
 - 15 CPU minutes for everything, a task's runs side by side.
 
+Result, seed 0, all 144 runs, 11.6 CPU minutes (data/experiments/runs/program_prior_check.jsonl): one task more than
+the beam alone, which is no proof of anything, and the tree still behind it.
+
+                              beam   beam_prior   tree_prior
+    training pairs closed        3            4            2
+    test right after that        3            4            2
+    error left, mean         0.532        0.519        0.554
+    error lower / higher               9 / 8      13 / 21
+    steps, median            14444        12168         2852
+
+The one gained, 45737921, both searches with the prior close. The beam stays the search to use and the order an option.
+Other work ran on the machine during the check; the budgets are CPU seconds, which that touches less than the clock.
+
     python scripts/program_prior_check.py --out runs.jsonl
     python scripts/program_prior_check.py --out runs.jsonl --report
 """

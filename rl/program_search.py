@@ -101,8 +101,12 @@ def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, r
     names: the memory mcts_search keeps, to order the steps of a position by
         what their names have gained so far. Without it the order is random
         and nothing learned from one step decides which is tried next. The
-        steps of a position are the same either way, all of them, so the
-        memory can only bring a solution forward.
+        steps of a position are the same either way, all of them; only
+        their order differs. Off because it has hardly paid: at 5 CPU
+        seconds on the 31 tasks above it closed 28, 29 and 28 against 27, 27
+        and 28 over three seeds, in 0.96 of the time (a median, over the
+        runs both closed; 0.79 of the steps), and on the 40 others 1 and 1
+        against 1 and 1.
     """
     rng = np.random.default_rng() if rng is None else rng
     search = _Search(env, steps, seconds)

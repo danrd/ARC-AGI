@@ -29,7 +29,7 @@ import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -94,25 +94,45 @@ class _Search:
 
 
 def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, rng=None,
-                seconds: Optional[float] = None) -> Found:
+                seconds: Optional[float] = None, names: Optional["NameRecord"] = None) -> Found:
     """Every step from each of the `width` closest positions, then again
-    from the closest of what they led to. Blind: nothing learned from one
-    step decides which is tried next."""
+    from the closest of what they led to.
+
+    names: the memory mcts_search keeps, to order the steps of a position by
+        what their names have gained so far. Without it the order is random
+        and nothing learned from one step decides which is tried next. The
+        steps of a position are the same either way, all of them, so the
+        memory can only bring a solution forward.
+    """
     rng = np.random.default_rng() if rng is None else rng
     search = _Search(env, steps, seconds)
     beam = [([], search.start, 0.0)]
     for _ in range(env.max_steps):
         reached = []
-        for path, position, _ in beam:
-            choices = list(env.choices(position))
-            for i in rng.permutation(len(choices)):
+        for path, position, value in beam:
+            for action in _in_order(env, position, names, rng):
                 if search.over:
                     return search.found
-                after = search.try_step(path, position, choices[i])
+                after = search.try_step(path, position, action)
+                if names is not None:
+                    names.record(action.name, 0.0 if after is None else after[1] - value)
                 if after is not None:
-                    reached.append(([*path, (position, choices[i])], *after))
+                    reached.append(([*path, (position, action)], *after))
         beam = sorted(reached, key=lambda entry: -entry[2])[:width]
     return search.found
+
+
+def _in_order(env: ProgramEnv, position: Position, names: Optional["NameRecord"], rng) -> Iterator[Action]:
+    """Every step from a position, at random or by the names' record as it
+    stands when each is asked for."""
+    if names is None:
+        choices = list(env.choices(position))
+        for i in rng.permutation(len(choices)):
+            yield choices[i]
+        return
+    node = ProgramNode(position, 0.0)
+    while (left := node.names_left(env)).any():
+        yield node.take(env, names.best(left, rng), rng)
 
 
 class NameRecord:

@@ -87,6 +87,46 @@ class TestBoth:
         assert found.solved and found.program == [] and found.steps == 0
 
 
+class TestTheBeamsMemory:
+    def recorded(self, env, steps, **options):
+        """The steps a beam tries, in order."""
+        tried, apply = [], env.apply
+        env.apply = lambda position, action: tried.append((position_key(position), action)) or apply(position, action)
+        found = beam_search(env, steps, rng=np.random.default_rng(1), **options)
+        env.apply = apply
+        return tried, found
+
+    def test_without_it_the_order_is_the_plain_shuffle(self):
+        env = task(*TWO_STEPS)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        choices = list(env.choices(env.start()))
+        order = np.random.default_rng(1).permutation(len(choices))
+        tried, _ = self.recorded(env, len(choices))
+        assert [action for _, action in tried] == [choices[i] for i in order]
+
+    def test_with_it_a_position_still_has_every_step_tried_once(self):
+        env = task(*TWO_STEPS)
+        env.targets = [np.full_like(target, 9) for target in env.targets]
+        choices = list(env.choices(env.start()))
+        tried, _ = self.recorded(env, len(choices), names=NameRecord(env.names))
+        assert sorted(tried, key=str) == sorted(((position_key(env.start()), action) for action in choices), key=str)
+
+    def test_it_finds_programs_and_counts_what_it_tried(self):
+        env = task(*TWO_STEPS)
+        names = NameRecord(env.names)
+        tried, found = self.recorded(env, 3000, names=names)
+        assert found.solved
+        assert names.total == names.tried.sum() == found.steps == len(tried)
+
+    def test_a_name_that_helps_is_tried_ahead_of_one_that_harms(self):
+        env = task(RECOLOR, names=["red_recolor", "green_stroke_row"], max_steps=1)
+        names = NameRecord(env.names, c=0.0)
+        names.record("red_recolor", 0.5)
+        names.record("green_stroke_row", 0.0)
+        tried, found = self.recorded(env, 100, names=names)
+        assert found.solved and {action.name for _, action in tried} == {"red_recolor"}
+
+
 class TestTheTree:
     def test_a_branch_is_worth_its_best_line(self):
         root = ProgramNode((), 0.0)

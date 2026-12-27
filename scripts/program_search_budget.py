@@ -17,6 +17,21 @@ Protocol, fixed before the run:
   in `held_out`, once the search is over, and only for a task whose training pairs it closed.
 - CPU seconds of the process that searches; one process a run. The planned total has to fit --max-cpu-minutes.
 
+Result, seed 0, 27.5 CPU minutes (data/experiments/runs/program_search_budget.jsonl): nine times the time closed
+nothing more.
+
+                                       5 s      45 s
+    training pairs closed             1 of 40   1 of 40
+    test right after that             1         1
+    error left, mean / median         0.601 / 0.615   0.463 / 0.449
+    tasks with some pair closed       10        16
+    steps, mean                       20398     109068
+
+The error did fall, on 30 tasks and by more than 0.1 on 18, but as programs grew longer (four steps on 14 tasks against
+2) without coming to close the pairs. On 13 tasks the beam went through all four levels and had nothing left to try;
+on 19 it was still at its second. So time alone is not what is missing at this scale, and the vocabulary is the likelier
+lack. It is not shown that these tasks cannot be said: the beam keeps 12 positions a level, judged by closeness alone.
+
 Each run is a line of the output, written as it ends; a rerun does what is missing.
 
     python scripts/program_search_budget.py --out runs.jsonl

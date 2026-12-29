@@ -260,7 +260,7 @@ graph TD
   tests -->|47| symbolic
   tests -->|44| orchestration
   orchestration -->|32| subsymbolic
-  scripts -->|26| rl
+  scripts -->|29| rl
   tests -->|24| data
   rl -->|18| symbolic
   tests -->|15| scripts
@@ -330,9 +330,9 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 12 |
-| `rl.program_policy` | 4 |
-| `rl.program_search` | 9 |
+| `rl.program_env` | 13 |
+| `rl.program_policy` | 5 |
+| `rl.program_search` | 10 |
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 19 |

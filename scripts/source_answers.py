@@ -90,6 +90,54 @@ def llm_answers():
     return out
 
 
+DEFAULT_PRIOR = REPO_ROOT / "data/experiments/program_prior.pt"
+_PROGRAM_PRIOR = None
+
+
+def _init_program_worker(prior_path):
+    global _PROGRAM_PRIOR
+    import torch
+
+    from rl.program_policy import load_prior
+
+    torch.set_num_threads(1)
+    _PROGRAM_PRIOR = load_prior(Path(prior_path)) if prior_path and Path(prior_path).exists() else None
+
+
+def _program_one(args):
+    task_id, challenge, seconds, seed = args
+    from rl.program_env import ProgramEnv
+    from rl.program_search import answers as program_guesses
+    from rl.program_search import beam_search
+
+    pairs = [(p["input"], p["output"]) for p in challenge["train"]]
+    test_ins = [np.asarray(t["input"]) for t in challenge["test"]]
+    env = ProgramEnv(pairs, test_inputs=test_ins, max_steps=4, regions=True, copies=True, reuse=True)
+    prior_fn = (None if _PROGRAM_PRIOR is None
+                else (lambda e, p: _PROGRAM_PRIOR.predict(e, p, temperature=1.2, floor=0.05)))
+    found = beam_search(env, seconds=seconds, rng=np.random.default_rng(seed), prior_fn=prior_fn)
+    if not found.solved:
+        return task_id, None
+    guesses = program_guesses(env, found.path, test_ins[0])
+    return task_id, guesses[0].tolist() if guesses else None
+
+
+def program_answers(workers, split=SPLIT, dataset="ARC", seconds=4.0, prior_path=DEFAULT_PRIOR):
+    """First-choice test grid from ProgramEnv + ProgramPriorNet on same-shape tasks."""
+    challenges, _ = load_split(split, dataset)
+    work = [
+        (tid, ch, seconds, 0)
+        for tid, ch in challenges.items()
+        if all(np.shape(p["input"]) == np.shape(p["output"]) for p in ch["train"])
+    ]
+    out = {}
+    with ProcessPoolExecutor(workers, initializer=_init_program_worker, initargs=(str(prior_path),)) as pool:
+        for task_id, grid in pool.map(_program_one, work):
+            if grid is not None:
+                out[task_id] = grid
+    return out
+
+
 TRANSFORM_RUNS = "transform_b_transform_b_*.json"
 
 
@@ -106,7 +154,12 @@ def make_answers(workers, transform_glob=TRANSFORM_RUNS, split=SPLIT, dataset="A
                                         if n in MODULES and f["kept"]}
     for path in glob.glob(str(RUNS / transform_glob)):
         found += [r["task"] for r in json.loads(Path(path).read_text())["splits"][split]["records"] if r["rule"]]
-    answers = {"modules": {}, "rules": {}, "llm": llm_answers() if dataset == "ARC" else {}}
+    answers = {
+        "modules": {},
+        "program": program_answers(workers, split=split, dataset=dataset),
+        "rules": {},
+        "llm": llm_answers() if dataset == "ARC" else {},
+    }
     with ProcessPoolExecutor(workers) as pool:
         for task, grid in pool.map(partial(module_answer, split=split, dataset=dataset),
                                    [t for t, k in kept.items() if k], [k for k in kept.values() if k]):
@@ -121,7 +174,7 @@ def make_answers(workers, transform_glob=TRANSFORM_RUNS, split=SPLIT, dataset="A
 def per_task(answers):
     out = {}
     for source in sel.ORDER:
-        for task, value in answers[source].items():
+        for task, value in answers.get(source, {}).items():
             grid, cost = (value if source == "rules" else (value, None))
             out.setdefault(task, {})[source] = (np.asarray(grid), cost)
     return out
@@ -134,10 +187,18 @@ def main():
     parser.add_argument("--answers", default=str(REPO_ROOT / "data/experiments/source_answers_eval.json"))
     parser.add_argument("--transform-glob", default=TRANSFORM_RUNS)
     parser.add_argument("--symcov-glob", default="symcov_a_*.jsonl")
+    parser.add_argument("--add-program", action="store_true",
+                        help="recompute only the RL `program` source and merge into --answers")
+    parser.add_argument("--program-seconds", type=float, default=4.0)
     parser.add_argument("--score-only", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
-    if not args.score_only:
+    if args.add_program:
+        answers = json.loads(Path(args.answers).read_text()) if Path(args.answers).exists() else {}
+        answers["program"] = program_answers(args.workers, split=args.split, dataset=args.dataset,
+                                             seconds=args.program_seconds)
+        Path(args.answers).write_text(json.dumps(answers) + "\n")
+    elif not args.score_only:
         Path(args.answers).write_text(json.dumps(make_answers(args.workers, args.transform_glob, args.split,
                                                               args.dataset, args.symcov_glob)) + "\n")
     answers = json.loads(Path(args.answers).read_text())
@@ -146,6 +207,8 @@ def main():
     tasks = per_task(answers)
     print({k: len(v) for k, v in answers.items()}, "tasks with any answer:", len(tasks), "of", len(solutions))
     for source in sel.ORDER:
+        if source not in answers:
+            continue
         ok = sum(sel.same(np.asarray(v[source][0]), solutions[t]) for t, v in tasks.items() if source in v)
         print(f"  {source}: {ok} right of {len(answers[source])} answered")
     for limit in (2, 3, 4, 5, float("inf")):

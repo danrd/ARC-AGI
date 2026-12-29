@@ -4,7 +4,7 @@ import pytest
 
 from rl.program_env import ProgramEnv
 from rl.program_policy import FAMILIES, NodePrior
-from rl.program_search import NameRecord, _by_prior, beam_search, family_of, mcts_search
+from rl.program_search import NameRecord, _by_prior, beam_search, family_of, mcts_search, progressive_beam_search
 from symbolic.selectors import LEVELS, SELECTOR_NAMES
 
 A = np.array([[0, 0, 0, 0, 0], [0, 2, 2, 0, 0], [0, 0, 0, 0, 3], [0, 0, 0, 0, 3], [0, 4, 0, 0, 0]])
@@ -103,3 +103,31 @@ def test_the_comparison_lists_are_apart_and_every_search_runs(monkeypatch):
     # A task of an earlier list: the ones to be judged by are not for tests.
     records = [prior_check.run(("last", "fc754716", arm, 0)) for arm in prior_check.ARMS]
     assert [r["arm"] for r in records] == list(prior_check.ARMS) and all(r["steps"] > 0 for r in records)
+
+
+def test_progressive_beam_reaches_depth_before_exhausting_root():
+    env = env_of(max_steps=3, reuse=True)
+    root_total = len(list(env.choices(env.start())))
+    seen_steps = []
+    found = progressive_beam_search(
+        env, steps=min(root_total - 1, 250), widths=(1, 3, 2), schedule=(40, 120),
+        prior_fn=lambda e, p: prior_for("recolor"),
+        rng=np.random.default_rng(0),
+        on_step=lambda pos, act, b, a: seen_steps.append((pos, act)),
+    )
+    assert found.steps == len(seen_steps) == min(root_total - 1, 250)
+    # Must visit positions beyond the root well before root_total steps.
+    root_key = tuple(s.grid.tobytes() for s in env.start())
+    depths = {tuple(s.grid.tobytes() for s in pos) == root_key for pos, _ in seen_steps}
+    assert depths == {True, False}
+
+
+def test_progressive_beam_solves_and_is_deterministic():
+    env = env_of(max_steps=2, reuse=True)
+    first = progressive_beam_search(
+        env, steps=500, prior_fn=lambda e, p: prior_for("flipud"), rng=np.random.default_rng(2),
+    )
+    second = progressive_beam_search(
+        env, steps=500, prior_fn=lambda e, p: prior_for("flipud"), rng=np.random.default_rng(2),
+    )
+    assert first.solved and first.program == second.program and first.steps == second.steps

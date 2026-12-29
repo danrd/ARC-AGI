@@ -13,7 +13,7 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
-ORDER = ("modules", "rules", "llm")
+ORDER = ("modules", "program", "rules", "llm")
 
 
 def same(a, b) -> bool:

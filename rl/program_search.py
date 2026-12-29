@@ -110,7 +110,7 @@ class _Search:
 
 def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, rng=None,
                 seconds: Optional[float] = None, names: Optional["NameRecord"] = None,
-                prior_fn=None) -> Found:
+                prior_fn=None, on_step=None) -> Found:
     """Every step from each of the `width` closest positions, then again
     from the closest of what they led to.
 
@@ -141,6 +141,8 @@ def beam_search(env: ProgramEnv, steps: Optional[int] = None, width: int = 12, r
                 if search.over:
                     return search.found
                 after = search.try_step(path, position, action)
+                if on_step is not None:
+                    on_step(position, action, value, None if after is None else after[1])
                 if names is not None:
                     names.record(action.name, 0.0 if after is None else after[1] - value)
                 if after is not None:
@@ -197,6 +199,99 @@ def _by_prior(env: ProgramEnv, position: Position, prior, rng) -> Iterator[Actio
     for k in np.argsort(-(scores + rng.gumbel(size=len(scores))), kind="stable"):
         i = int(of_name[k])
         yield Action(env.names[i], *wordings[env.follows[i]][of_words[k]])
+
+
+class _BeamEntry:
+    """One position held by `progressive_beam_search`, with its prior-ordered
+    step iterator resumed across widening rounds without repeating a step."""
+
+    __slots__ = ("path", "position", "value", "score", "steps_iter", "expanded", "exhausted")
+
+    def __init__(self, path, position: Position, value: float, score: float):
+        self.path = path
+        self.position = position
+        self.value = value
+        self.score = score
+        self.steps_iter: Optional[Iterator[Action]] = None
+        self.expanded = 0
+        self.exhausted = False
+
+
+def progressive_beam_search(
+    env: ProgramEnv,
+    steps: Optional[int] = None,
+    widths: Sequence[int] = (1, 3, 2, 1),
+    schedule: Sequence[int] = (4000, 12000),
+    rng=None,
+    seconds: Optional[float] = None,
+    prior_fn=None,
+    value_weight: float = 0.0,
+    on_step=None,
+) -> Found:
+    """Iterative-widening tapered beam search ordered by a learned prior.
+
+    Unlike plain `beam_search`, which must exhaust every step of the root
+    before reaching depth 2, this caps each opened node at `per_node` steps
+    per round (`schedule`, then unbounded) across tapered depth widths.
+    Large per-node chunks preserve `reuse` cache amortization (~10k+ steps/5s)
+    while still allowing large grids (>10k root actions) to reach depths 2-4.
+    """
+    rng = np.random.default_rng() if rng is None else rng
+    search = _Search(env, steps, seconds)
+    if search.found.solved:
+        return search.found
+    root_pos = env.shared(search.start)
+    levels: List[List[_BeamEntry]] = [[] for _ in range(env.max_steps)]
+    levels[0].append(_BeamEntry([], root_pos, 0.0, 0.0))
+    rounds: List[Optional[int]] = [*schedule, None]
+
+    for per_node in rounds:
+        progressed = False
+        for depth in range(env.max_steps):
+            pool = levels[depth]
+            if not pool:
+                continue
+            width = widths[depth] if depth < len(widths) else widths[-1]
+            pool_cap = max(width * 4, 12)
+            pool.sort(key=lambda e: -e.score)
+            if len(pool) > pool_cap:
+                del pool[pool_cap:]
+            active = [e for e in pool if not e.exhausted][:width]
+            if not active:
+                continue
+            target_per_node = per_node
+            for entry in active:
+                if entry.steps_iter is None:
+                    if prior_fn is None:
+                        entry.steps_iter = _in_order(env, entry.position, None, rng)
+                    else:
+                        prior = prior_fn(env, entry.position)
+                        entry.steps_iter = _by_prior(env, entry.position, prior, rng)
+                while target_per_node is None or entry.expanded < target_per_node:
+                    if search.over:
+                        return search.found
+                    action = next(entry.steps_iter, None)
+                    if action is None:
+                        entry.exhausted = True
+                        break
+                    progressed = True
+                    entry.expanded += 1
+                    after = search.try_step(entry.path, entry.position, action)
+                    if on_step is not None:
+                        on_step(entry.position, action, entry.value, None if after is None else after[1])
+                    if search.found.solved:
+                        return search.found
+                    if after is not None and depth + 1 < env.max_steps:
+                        pos, closeness = env.shared(after[0]), after[1]
+                        rank_score = closeness
+                        if prior_fn is not None and value_weight > 0.0:
+                            rank_score = (1.0 - value_weight) * closeness + value_weight * prior_fn(env, pos).value
+                        levels[depth + 1].append(
+                            _BeamEntry([*entry.path, (entry.position, action)], pos, closeness, rank_score)
+                        )
+        if not progressed or search.over:
+            break
+    return search.found
 
 
 class NameRecord:

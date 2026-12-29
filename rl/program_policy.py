@@ -47,12 +47,58 @@ DIRECTION_INDEX: Dict[str, int] = {d: i for i, d in enumerate(DIRECTIONS)}
 #: 0 = not a stroke, 1 = stroke in front (behind=False), 2 = stroke behind (behind=True)
 N_BEHIND = 3
 
+#: Colour-invariant paint roles derived from `target - grid` diffs:
+#: 0=none, 1=own (stroke), 2=top1_added, 3=top2_added, 4=other_added, 5=background, 6=not_added
+PAINT_ROLES: Tuple[str, ...] = (
+    "none", "own", "top1_added", "top2_added", "other_added", "background", "not_added",
+)
+N_PAINT_ROLES = len(PAINT_ROLES)
+
 ALL_LEVELS: Tuple[Level, ...] = (*LEVELS, *REGION_LEVELS)
 LEVEL_INDEX: Dict[Level, int] = {lv: i for i, lv in enumerate(ALL_LEVELS)}
 SELECTOR_INDEX: Dict[str, int] = {name: i for i, name in enumerate(SELECTOR_NAMES)}
 
 PAIR_FEATURE_DIM = 37
 STATE_DIM = PAIR_FEATURE_DIM * 3
+
+
+def position_colour_roles(env: ProgramEnv, position: Position) -> Tuple[Tuple[int, ...], Tuple[bool, ...]]:
+    """Map each colour 0..9 to its invariant paint role (2..6) and whether it
+    currently sits on any wrong cell (`removed_colours`), aggregated across all pairs."""
+    added = np.zeros(10, dtype=np.int64)
+    removed = np.zeros(10, dtype=np.int64)
+    bgs = set()
+    for scene, target in zip(position, env.targets):
+        bgs.add(scene.background)
+        wrong = scene.grid != target
+        if wrong.any():
+            added += np.bincount(target[wrong], minlength=10)
+            removed += np.bincount(scene.grid[wrong], minlength=10)
+    added_order = sorted((c for c in range(10) if added[c] > 0), key=lambda c: (-int(added[c]), c))
+    top1 = added_order[0] if added_order else -1
+    top2 = added_order[1] if len(added_order) > 1 else -1
+    roles = []
+    for c in range(10):
+        if added[c] > 0:
+            roles.append(2 if c == top1 else (3 if c == top2 else 4))
+        elif c in bgs:
+            roles.append(5)
+        else:
+            roles.append(6)
+    return tuple(roles), tuple(bool(removed[c] > 0) for c in range(10))
+
+
+def action_paint_role(name: str, colour_to_role: Optional[Tuple[int, ...]] = None) -> int:
+    """Paint role index (0..6) for a vocabulary name, or -1 if roles are unknown."""
+    stroke = parse_stroke(name)
+    if stroke is not None:
+        if stroke.colour is None:
+            return 1
+        return -1 if colour_to_role is None else colour_to_role[stroke.colour]
+    _, colours, _ = parse_name(name)
+    if not colours:
+        return 0
+    return -1 if colour_to_role is None else colour_to_role[colours[0]]
 
 
 @dataclass(frozen=True)
@@ -65,14 +111,25 @@ class NodePrior:
     first: Dict[str, float]
     second: Dict[str, float]
     value: float
+    paint_role: Tuple[float, ...] = (1.0 / N_PAINT_ROLES,) * N_PAINT_ROLES
+    colour_to_role: Tuple[int, ...] = (2,) * 10
+    removed_colours: Tuple[bool, ...] = (True,) * 10
 
     def name_prior(self, name: str) -> float:
-        """Within-family weight for a concrete action name (direction / behind)."""
+        """Within-family weight for a concrete action name (direction / behind / colour role)."""
         stroke = parse_stroke(name)
         if stroke is not None:
-            return self.behind[2 if stroke.behind else 1]
-        _, _, direction = parse_name(name)
-        return self.direction.get(direction or "none", 1.0 / len(DIRECTIONS))
+            role = 1 if stroke.colour is None else self.colour_to_role[stroke.colour]
+            return self.behind[2 if stroke.behind else 1] * self.paint_role[role]
+        base, colours, direction = parse_name(name)
+        weight = self.direction.get(direction or "none", 1.0 / len(DIRECTIONS))
+        if colours:
+            weight *= self.paint_role[self.colour_to_role[colours[0]]]
+            if base == "part_recolor" and len(colours) > 1 and not self.removed_colours[colours[1]]:
+                weight *= 0.05
+        else:
+            weight *= self.paint_role[0]
+        return weight
 
     def wording_score(self, wording: tuple) -> float:
         """Log-prior score for a `(level, first[, second])` tuple."""
@@ -84,9 +141,12 @@ class NodePrior:
         return score
 
 
-def action_targets(action: Action) -> Tuple[int, int, int, int, int, int]:
-    """(family_idx, dir_idx, behind_idx, level_idx, first_idx, second_idx) for training;
-    `second_idx` is -1 when the action takes one object."""
+def action_targets(
+    action: Action,
+    colour_to_role: Optional[Tuple[int, ...]] = None,
+) -> Tuple[int, int, int, int, int, int, int]:
+    """(family, direction, behind, level, first, second, paint_role) indices for training;
+    `-1` means ignore for that head."""
     fam = FAMILY_INDEX.get(family_of(action.name), -1)
     stroke = parse_stroke(action.name)
     if stroke is not None:
@@ -99,7 +159,8 @@ def action_targets(action: Action) -> Tuple[int, int, int, int, int, int]:
     level_idx = LEVEL_INDEX[action.level]
     first_idx = SELECTOR_INDEX[action.first]
     second_idx = SELECTOR_INDEX[action.second] if action.second is not None else -1
-    return fam, dir_idx, behind_idx, level_idx, first_idx, second_idx
+    paint_idx = action_paint_role(action.name, colour_to_role)
+    return fam, dir_idx, behind_idx, level_idx, first_idx, second_idx, paint_idx
 
 
 def _pair_features(scene, inp: np.ndarray, target: np.ndarray, init_dist: int) -> np.ndarray:
@@ -274,6 +335,7 @@ class ProgramPriorNet(nn.Module):
         self.level_head = nn.Linear(hidden, len(ALL_LEVELS))
         self.first_head = nn.Linear(hidden, len(SELECTOR_NAMES))
         self.second_head = nn.Linear(hidden, len(SELECTOR_NAMES))
+        self.paint_role_head = nn.Linear(hidden, N_PAINT_ROLES)
         self.value_head = nn.Linear(hidden, 1)
 
     def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
@@ -286,6 +348,7 @@ class ProgramPriorNet(nn.Module):
             "level": self.level_head(h),
             "first": self.first_head(h),
             "second": self.second_head(h),
+            "paint_role": self.paint_role_head(h),
             "value": torch.sigmoid(self.value_head(h)).squeeze(-1),
         }
 
@@ -312,7 +375,9 @@ class ProgramPriorNet(nn.Module):
         p_lvl = probs(out["level"])
         p_fst = probs(out["first"])
         p_snd = probs(out["second"])
+        p_pnt = probs(out["paint_role"])
         val = float(out["value"].item())
+        colour_to_role, removed_colours = position_colour_roles(env, position)
         return NodePrior(
             family={name: float(p_fam[i]) for i, name in enumerate(FAMILIES)},
             direction={d: float(p_dir[i]) for i, d in enumerate(DIRECTIONS)},
@@ -321,6 +386,9 @@ class ProgramPriorNet(nn.Module):
             first={name: float(p_fst[i]) for i, name in enumerate(SELECTOR_NAMES)},
             second={name: float(p_snd[i]) for i, name in enumerate(SELECTOR_NAMES)},
             value=val,
+            paint_role=tuple(float(x) for x in p_pnt),
+            colour_to_role=colour_to_role,
+            removed_colours=removed_colours,
         )
 
 
@@ -366,10 +434,12 @@ def train_prior(
     def batch_loss(idx: np.ndarray) -> Tuple[torch.Tensor, float]:
         xb, yb, wb, vb = x_t[idx], y_t[idx], w_t[idx], v_t[idx]
         out = net(xb)
-        heads = ("family", "direction", "behind", "level", "first", "second")
-        head_weights = (2.0, 0.7, 0.5, 0.7, 1.0, 0.8)
+        heads = ("family", "direction", "behind", "level", "first", "second", "paint_role")
+        head_weights = (2.0, 0.7, 0.5, 0.8, 1.0, 0.8, 1.2)
         policy_loss = x_t.new_tensor(0.0)
         for col, (name, hw) in enumerate(zip(heads, head_weights)):
+            if col >= yb.shape[1]:
+                break
             valid = yb[:, col] >= 0
             if valid.any():
                 ce = F.cross_entropy(out[name][valid], yb[valid, col], reduction="none", label_smoothing=0.05)
@@ -430,6 +500,7 @@ def save_prior(net: ProgramPriorNet, path: Path, metadata: Optional[dict] = None
         "families": FAMILIES,
         "levels": ALL_LEVELS,
         "selectors": SELECTOR_NAMES,
+        "paint_roles": PAINT_ROLES,
         "metadata": metadata or {},
     }, path)
 

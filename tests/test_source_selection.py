@@ -43,3 +43,10 @@ def test_the_score_counts_right_and_answered_apart_and_by_the_source_that_answer
     solutions = {"a": A, "b": A, "c": A}
     result = sel.score(per_task, solutions, "cascade")
     assert result == {"right": 1, "answered": 2, "by_source": {"modules": [1, 1], "rules": [0, 1]}}
+
+
+def test_program_source_sits_between_modules_and_rules_and_can_agree_with_llm():
+    assert sel.cascade({"rules": (B, 1.0), "program": (A, None), "llm": (B, None)})[0] == "program"
+    assert sel.cascade({"modules": (B, None), "program": (A, None)})[0] == "modules"
+    name, grid = sel.agree({"program": (A, None), "llm": (A, None), "rules": (B, 1.0)})
+    assert name == "agree:program" and np.array_equal(grid, A)

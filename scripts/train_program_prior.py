@@ -25,8 +25,15 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from data.datasets.splits import load_split  # noqa: E402
 from rl.program_env import ProgramEnv  # noqa: E402
-from rl.program_policy import action_targets, load_prior, position_features, save_prior, train_prior  # noqa: E402
-from rl.program_search import answers, mcts_search  # noqa: E402
+from rl.program_policy import (  # noqa: E402
+    action_targets,
+    load_prior,
+    position_colour_roles,
+    position_features,
+    save_prior,
+    train_prior,
+)
+from rl.program_search import answers, beam_search, mcts_search, progressive_beam_search  # noqa: E402
 
 _WORKER_PRIOR = None
 
@@ -47,8 +54,22 @@ def same_shape_tasks(split: str, dataset: str = "ARC"):
     ]
 
 
+def _run_search(search_kind, env, steps, seconds, rng, prior_fn, value_weight, puct_c, on_step=None):
+    if search_kind == "beam":
+        return beam_search(env, steps=steps, seconds=seconds, rng=rng, prior_fn=prior_fn, on_step=on_step)
+    if search_kind == "progressive":
+        return progressive_beam_search(
+            env, steps=steps, seconds=seconds, rng=rng, prior_fn=prior_fn,
+            value_weight=value_weight, on_step=on_step,
+        )
+    return mcts_search(
+        env, steps=steps, seconds=seconds, rng=rng,
+        prior_fn=prior_fn, value_weight=value_weight, puct_c=puct_c, on_step=on_step,
+    )
+
+
 def _harvest_one(args):
-    tid, ch, sol_list, steps, seconds, seed, puct_c, value_weight, temperature, floor, env_opts = args
+    tid, ch, sol_list, search_kind, steps, seconds, seed, puct_c, value_weight, temperature, floor, env_opts = args
     pairs = [(p["input"], p["output"]) for p in ch["train"]]
     test_ins = [np.asarray(t["input"]) for t in ch["test"]]
     truths = [np.asarray(s) for s in sol_list]
@@ -63,9 +84,9 @@ def _harvest_one(args):
         if after is not None and after > before + 0.02:
             gains.append((after - before, pos, action, after))
 
-    found = mcts_search(
-        env, steps=steps, seconds=seconds, rng=np.random.default_rng(seed),
-        prior_fn=prior_fn, value_weight=value_weight, puct_c=puct_c, on_step=on_step,
+    found = _run_search(
+        search_kind, env, steps, seconds, np.random.default_rng(seed),
+        prior_fn, value_weight, puct_c, on_step=on_step,
     )
 
     xs, ys, ws, vs = [], [], [], []
@@ -73,15 +94,16 @@ def _harvest_one(args):
     if found.solved:
         for pos, act in found.path:
             feat = position_features(env, pos)
+            roles, _ = position_colour_roles(env, pos)
             xs.append(feat)
-            ys.append(action_targets(act))
+            ys.append(action_targets(act, roles))
             ws.append(5.0)
             vs.append(1.0)
             # Also learn from up to 3 synonym wordings (teaches general selectors)
             syns = [a for a in env.synonyms(pos, act) if a != act][:3]
             for syn in syns:
                 xs.append(feat)
-                ys.append(action_targets(syn))
+                ys.append(action_targets(syn, roles))
                 ws.append(1.0)
                 vs.append(1.0)
 
@@ -94,8 +116,9 @@ def _harvest_one(args):
         if key in seen_acts:
             continue
         seen_acts.add(key)
+        roles, _ = position_colour_roles(env, pos)
         xs.append(position_features(env, pos))
-        ys.append(action_targets(act))
+        ys.append(action_targets(act, roles))
         ws.append(min(float(gain) * 4.0, 2.0))
         vs.append(float(np.clip(max(found.closeness, after), 0.0, 1.0)))
         kept += 1
@@ -104,7 +127,7 @@ def _harvest_one(args):
 
     # 3. Root value calibration sample (no policy label)
     xs.append(position_features(env, env.start()))
-    ys.append((-1, -1, -1, -1, -1, -1))
+    ys.append((-1, -1, -1, -1, -1, -1, -1))
     ws.append(0.0)
     vs.append(float(np.clip(found.closeness, 0.0, 1.0)))
 
@@ -133,7 +156,7 @@ def _harvest_one(args):
 
 
 def _eval_one(args):
-    ds, tid, ch, sol_list, steps, seconds, seed, puct_c, value_weight, temperature, floor, env_opts = args
+    ds, tid, ch, sol_list, search_kind, steps, seconds, seed, puct_c, value_weight, temperature, floor, env_opts = args
     pairs = [(p["input"], p["output"]) for p in ch["train"]]
     test_ins = [np.asarray(t["input"]) for t in ch["test"]]
     truths = [np.asarray(s) for s in sol_list]
@@ -141,9 +164,9 @@ def _eval_one(args):
     env = ProgramEnv(pairs, test_inputs=test_ins, **env_opts)
     prior_fn = (None if _WORKER_PRIOR is None
                 else (lambda e, p: _WORKER_PRIOR.predict(e, p, temperature=temperature, floor=floor)))
-    found = mcts_search(
-        env, steps=steps, seconds=seconds, rng=np.random.default_rng(seed),
-        prior_fn=prior_fn, value_weight=value_weight, puct_c=puct_c,
+    found = _run_search(
+        search_kind, env, steps, seconds, np.random.default_rng(seed),
+        prior_fn, value_weight, puct_c,
     )
     rec = {
         "dataset": ds, "task": tid,
@@ -168,8 +191,11 @@ def _eval_one(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--rounds", type=int, default=2, help="Expert-iteration rounds on ARC-1 training")
-    parser.add_argument("--steps", type=int, default=1500, help="MCTS step budget per task")
+    parser.add_argument("--search", choices=("beam", "progressive", "mcts"), default="beam",
+                        help="Search algorithm used for harvesting and evaluation")
+    parser.add_argument("--steps", type=int, default=None, help="Step budget per task (optional when --seconds is set)")
     parser.add_argument("--seconds", type=float, default=None, help="Optional CPU seconds budget per task")
+    parser.add_argument("--max-steps", type=int, default=4, help="Maximum program length")
     parser.add_argument("--no-regions", action="store_true", help="Disable background region filling")
     parser.add_argument("--no-copies", action="store_true", help="Disable object copying steps")
     parser.add_argument("--no-reuse", action="store_true", help="Disable transform memoization")
@@ -183,15 +209,22 @@ def main():
     parser.add_argument("--eval-only", action="store_true", help="skip training and evaluate --out on eval splits")
     parser.add_argument("--eval-out", default=None, help="Optional JSON path for ARC-1 & ARC-2 evaluation records")
     args = parser.parse_args()
+    if args.steps is None and args.seconds is None:
+        args.steps = 1500
 
-    env_opts = {"regions": not args.no_regions, "copies": not args.no_copies, "reuse": not args.no_reuse}
+    env_opts = {
+        "max_steps": args.max_steps,
+        "regions": not args.no_regions,
+        "copies": not args.no_copies,
+        "reuse": not args.no_reuse,
+    }
     out_path = Path(args.out)
     prior_path: Optional[str] = str(out_path) if args.eval_only else None
 
     if not args.eval_only:
         train_tasks = same_shape_tasks("training", "ARC")
-        print(f"ARC-1 training same-shape tasks: {len(train_tasks)} | workers={args.workers} | "
-              f"steps={args.steps} | opts={env_opts}", flush=True)
+        print(f"ARC-1 training same-shape tasks: {len(train_tasks)} | search={args.search} | "
+              f"workers={args.workers} | steps={args.steps} | seconds={args.seconds} | opts={env_opts}", flush=True)
 
         # Fixed 85/15 task-level split inside ARC-1 training for early stopping
         val_tasks = set(tid for i, (tid, _, _) in enumerate(train_tasks) if i % 7 == 0)
@@ -201,7 +234,7 @@ def main():
 
         for r in range(args.rounds):
             t0 = time.time()
-            work = [(tid, ch, sol, args.steps, args.seconds, r, args.puct_c, args.value_weight,
+            work = [(tid, ch, sol, args.search, args.steps, args.seconds, r, args.puct_c, args.value_weight,
                      args.temperature, args.floor, env_opts)
                     for tid, ch, sol in train_tasks]
             tr_solved = ok1 = ok2 = 0
@@ -246,7 +279,7 @@ def main():
         eval_work = []
         for ds in ("ARC", "ARC2"):
             for tid, ch, sol in same_shape_tasks("evaluation", ds):
-                eval_work.append((ds, tid, ch, sol, args.steps, args.seconds, 0, args.puct_c,
+                eval_work.append((ds, tid, ch, sol, args.search, args.steps, args.seconds, 0, args.puct_c,
                                   args.value_weight, args.temperature, args.floor, env_opts))
         t_ev = time.time()
         eval_records = []

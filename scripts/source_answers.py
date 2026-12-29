@@ -105,31 +105,27 @@ def _init_program_worker(prior_path):
 
 
 def _program_one(args):
-    task_id, challenge, seconds, seed = args
-    from rl.program_env import ProgramEnv
-    from rl.program_search import answers as program_guesses
-    from rl.program_search import beam_search
+    task_id, challenge, seconds, seed, search_kind = args
+    from rl.shape_programs import search_shape_program, shape_answers
 
     pairs = [(p["input"], p["output"]) for p in challenge["train"]]
     test_ins = [np.asarray(t["input"]) for t in challenge["test"]]
-    env = ProgramEnv(pairs, test_inputs=test_ins, max_steps=4, regions=True, copies=True, reuse=True)
     prior_fn = (None if _PROGRAM_PRIOR is None
                 else (lambda e, p: _PROGRAM_PRIOR.predict(e, p, temperature=1.2, floor=0.05)))
-    found = beam_search(env, seconds=seconds, rng=np.random.default_rng(seed), prior_fn=prior_fn)
+    found = search_shape_program(
+        pairs, test_inputs=test_ins, seconds=seconds, max_steps=4, search_kind=search_kind,
+        rng=np.random.default_rng(seed), prior_fn=prior_fn, regions=True, copies=True, reuse=True,
+    )
     if not found.solved:
         return task_id, None
-    guesses = program_guesses(env, found.path, test_ins[0])
+    guesses = shape_answers(found, test_ins[0])
     return task_id, guesses[0].tolist() if guesses else None
 
 
-def program_answers(workers, split=SPLIT, dataset="ARC", seconds=4.0, prior_path=DEFAULT_PRIOR):
-    """First-choice test grid from ProgramEnv + ProgramPriorNet on same-shape tasks."""
+def program_answers(workers, split=SPLIT, dataset="ARC", seconds=15.0, prior_path=DEFAULT_PRIOR, search_kind="beam"):
+    """First-choice test grid from ProgramEnv + shape pre-transforms + ProgramPriorNet."""
     challenges, _ = load_split(split, dataset)
-    work = [
-        (tid, ch, seconds, 0)
-        for tid, ch in challenges.items()
-        if all(np.shape(p["input"]) == np.shape(p["output"]) for p in ch["train"])
-    ]
+    work = [(tid, ch, seconds, 0, search_kind) for tid, ch in challenges.items()]
     out = {}
     with ProcessPoolExecutor(workers, initializer=_init_program_worker, initargs=(str(prior_path),)) as pool:
         for task_id, grid in pool.map(_program_one, work):
@@ -141,24 +137,39 @@ def program_answers(workers, split=SPLIT, dataset="ARC", seconds=4.0, prior_path
 TRANSFORM_RUNS = "transform_b_transform_b_*.json"
 
 
-def make_answers(workers, transform_glob=TRANSFORM_RUNS, split=SPLIT, dataset="ARC", symcov_glob="symcov_a_*.jsonl"):
+def make_answers(workers, transform_glob=TRANSFORM_RUNS, split=SPLIT, dataset="ARC", symcov_glob="symcov_a_*.jsonl",
+                 program_seconds=15.0, program_search="beam", llm_jsonl=None):
     from functools import partial
 
+    from orchestration.llm_only import read_grid
     from scripts.rl_compare import read_lines
 
     kept, found = {}, []
     for path in glob.glob(str(RUNS / symcov_glob)):
         for record in read_lines(path):
-            if record["split"] == split:
+            if record["split"] == split and record.get("dataset", "ARC") == dataset:
                 kept[record["task"]] = {n: f["instance"] for n, f in record["solvers"].items()
                                         if n in MODULES and f["kept"]}
     for path in glob.glob(str(RUNS / transform_glob)):
-        found += [r["task"] for r in json.loads(Path(path).read_text())["splits"][split]["records"] if r["rule"]]
+        blob = json.loads(Path(path).read_text())
+        if blob.get("dataset", "ARC") == dataset and split in blob.get("splits", {}):
+            found += [r["task"] for r in blob["splits"][split]["records"] if r["rule"]]
+    llm = {}
+    if llm_jsonl and Path(llm_jsonl).exists():
+        for line in Path(llm_jsonl).read_text().splitlines():
+            row = json.loads(line) if line.strip() else None
+            if row:
+                grid = read_grid(row.get("reply") or "")
+                if grid is not None:
+                    llm[row["task"]] = np.asarray(grid).tolist()
+    elif dataset == "ARC":
+        llm = llm_answers()
     answers = {
         "modules": {},
-        "program": program_answers(workers, split=split, dataset=dataset),
+        "program": program_answers(workers, split=split, dataset=dataset, seconds=program_seconds,
+                                   search_kind=program_search),
         "rules": {},
-        "llm": llm_answers() if dataset == "ARC" else {},
+        "llm": llm,
     }
     with ProcessPoolExecutor(workers) as pool:
         for task, grid in pool.map(partial(module_answer, split=split, dataset=dataset),
@@ -189,18 +200,21 @@ def main():
     parser.add_argument("--symcov-glob", default="symcov_a_*.jsonl")
     parser.add_argument("--add-program", action="store_true",
                         help="recompute only the RL `program` source and merge into --answers")
-    parser.add_argument("--program-seconds", type=float, default=4.0)
+    parser.add_argument("--program-seconds", type=float, default=15.0)
+    parser.add_argument("--program-search", choices=("beam", "progressive"), default="beam")
+    parser.add_argument("--llm-jsonl", default=None, help="optional llm_hosted/llm_only JSONL for the `llm` source")
     parser.add_argument("--score-only", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     if args.add_program:
         answers = json.loads(Path(args.answers).read_text()) if Path(args.answers).exists() else {}
         answers["program"] = program_answers(args.workers, split=args.split, dataset=args.dataset,
-                                             seconds=args.program_seconds)
+                                             seconds=args.program_seconds, search_kind=args.program_search)
         Path(args.answers).write_text(json.dumps(answers) + "\n")
     elif not args.score_only:
         Path(args.answers).write_text(json.dumps(make_answers(args.workers, args.transform_glob, args.split,
-                                                              args.dataset, args.symcov_glob)) + "\n")
+                                                              args.dataset, args.symcov_glob, args.program_seconds,
+                                                              args.program_search, args.llm_jsonl)) + "\n")
     answers = json.loads(Path(args.answers).read_text())
     _, raw_solutions = load_split(args.split, args.dataset)
     solutions = {t: np.asarray(s[0]) for t, s in raw_solutions.items()}

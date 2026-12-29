@@ -1,0 +1,1569 @@
+{
+ "dataset": "ARC2",
+ "sets": [
+  "core",
+  "rich",
+  "rich_ext"
+ ],
+ "relational": true,
+ "shard": [
+  0,
+  1
+ ],
+ "splits": {
+  "evaluation": {
+   "tasks": 120,
+   "searched": 120,
+   "rule_found": 1,
+   "solved_two": 0,
+   "transformed": [],
+   "solved": [],
+   "records": [
+    {
+     "task": "0934a4d8",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.6
+    },
+    {
+     "task": "135a2760",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 7.6
+    },
+    {
+     "task": "136b0064",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 5.3
+    },
+    {
+     "task": "13e47133",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 5.1
+    },
+    {
+     "task": "142ca369",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 10.4
+    },
+    {
+     "task": "16b78196",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 6.6
+    },
+    {
+     "task": "16de56c4",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 13.1
+    },
+    {
+     "task": "1818057f",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 9.8
+    },
+    {
+     "task": "195c6913",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 7.1
+    },
+    {
+     "task": "1ae2feb7",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 22.9
+    },
+    {
+     "task": "20270e3b",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "20a9e565",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 1.7
+    },
+    {
+     "task": "21897d95",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 44.2
+    },
+    {
+     "task": "221dfab4",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 34.4
+    },
+    {
+     "task": "247ef758",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 27.4
+    },
+    {
+     "task": "269e22fb",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "271d71e2",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 16.1
+    },
+    {
+     "task": "28a6681f",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 14.9
+    },
+    {
+     "task": "291dc1e1",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "2b83f449",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 3.2
+    },
+    {
+     "task": "2ba387bc",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "2c181942",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 5.1
+    },
+    {
+     "task": "2d0172a1",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "31f7f899",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 11.6
+    },
+    {
+     "task": "332f06d7",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 19.8
+    },
+    {
+     "task": "35ab12c3",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 8.8
+    },
+    {
+     "task": "36a08778",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 19.8
+    },
+    {
+     "task": "38007db0",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "3a25b0d8",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 16.1
+    },
+    {
+     "task": "3dc255db",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 12.5
+    },
+    {
+     "task": "3e6067c3",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 10.4
+    },
+    {
+     "task": "409aa875",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 14.2
+    },
+    {
+     "task": "446ef5d2",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 12.8
+    },
+    {
+     "task": "45a5af55",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "4a21e3da",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 33.4
+    },
+    {
+     "task": "4c3d4a41",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 10.3
+    },
+    {
+     "task": "4c416de3",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 5.2
+    },
+    {
+     "task": "4c7dc4dd",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "4e34c42c",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "53fb4810",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 7.4
+    },
+    {
+     "task": "5545f144",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "581f7754",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 18.6
+    },
+    {
+     "task": "58490d8a",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 1.2
+    },
+    {
+     "task": "58f5dbd5",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "5961cc34",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.8
+    },
+    {
+     "task": "5dbc8537",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 2.7
+    },
+    {
+     "task": "62593bfd",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 5.8
+    },
+    {
+     "task": "64efde09",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 9.8
+    },
+    {
+     "task": "65b59efc",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "67e490f4",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 2.2
+    },
+    {
+     "task": "6e453dd6",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 6.1
+    },
+    {
+     "task": "6e4f6532",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.6
+    },
+    {
+     "task": "6ffbe589",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 1.5
+    },
+    {
+     "task": "71e489b6",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 16.3
+    },
+    {
+     "task": "7491f3cf",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 11.5
+    },
+    {
+     "task": "7666fa5d",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 9.6
+    },
+    {
+     "task": "78332cb0",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "7b0280bc",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.0
+    },
+    {
+     "task": "7b3084d4",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "7b5033c1",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "7b80bb43",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 15.4
+    },
+    {
+     "task": "7c66cb00",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 7.3
+    },
+    {
+     "task": "7ed72f31",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 42.9
+    },
+    {
+     "task": "800d221b",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 42.0
+    },
+    {
+     "task": "80a900e0",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 32.8
+    },
+    {
+     "task": "8698868d",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.9
+    },
+    {
+     "task": "88bcf3b4",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 64.2
+    },
+    {
+     "task": "88e364bc",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 9.6
+    },
+    {
+     "task": "89565ca0",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "898e7135",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "8b7bacbf",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 9.1
+    },
+    {
+     "task": "8b9c3697",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 19.1
+    },
+    {
+     "task": "8e5c0c38",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 68.1
+    },
+    {
+     "task": "8f215267",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 5.1
+    },
+    {
+     "task": "8f3a5a89",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 20.4
+    },
+    {
+     "task": "9385bd28",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 34.8
+    },
+    {
+     "task": "97d7923e",
+     "transform": "identity",
+     "rule": "change where (blob_majority == 3 and orthogonal_foreground > 1) or (blob_majority == 5 and mirror_left_right == 5) or (blob_majority == 7 and row_has_5 == 1); otherwise -> src:blob_minority",
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [
+      {
+       "transform": "identity",
+       "feature_set": "rich",
+       "cost": 6.25
+      }
+     ],
+     "cost": 6.25,
+     "seconds": 47.0
+    },
+    {
+     "task": "981571dc",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.5
+    },
+    {
+     "task": "9aaea919",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.5
+    },
+    {
+     "task": "9bbf930d",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 7.9
+    },
+    {
+     "task": "a251c730",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "a25697e4",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 20.3
+    },
+    {
+     "task": "a32d8b75",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "a395ee82",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.6
+    },
+    {
+     "task": "a47bf94d",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 5.2
+    },
+    {
+     "task": "a6f40cea",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "aa4ec2a5",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 13.4
+    },
+    {
+     "task": "abc82100",
+     "rule": null,
+     "first": [],
+     "second": [],
+     "timed_out": true
+    },
+    {
+     "task": "b0039139",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "b10624e5",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 10.3
+    },
+    {
+     "task": "b5ca7ac4",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 5.4
+    },
+    {
+     "task": "b6f77b65",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 98.4
+    },
+    {
+     "task": "b99e7126",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 25.0
+    },
+    {
+     "task": "b9e38dc0",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 13.2
+    },
+    {
+     "task": "bf45cf4b",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "c4d067a0",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 38.9
+    },
+    {
+     "task": "c7f57c3e",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 21.9
+    },
+    {
+     "task": "cb2d8a2c",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 29.3
+    },
+    {
+     "task": "cbebaa4b",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.4
+    },
+    {
+     "task": "d35bdbdc",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 59.3
+    },
+    {
+     "task": "d59b0160",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 4.3
+    },
+    {
+     "task": "d8e07eb2",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 9.1
+    },
+    {
+     "task": "da515329",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 11.1
+    },
+    {
+     "task": "db0c5428",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 32.0
+    },
+    {
+     "task": "db695cfb",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 6.5
+    },
+    {
+     "task": "dbff022c",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 28.7
+    },
+    {
+     "task": "dd6b8c4b",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 18.0
+    },
+    {
+     "task": "de809cff",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 33.0
+    },
+    {
+     "task": "dfadab01",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 36.0
+    },
+    {
+     "task": "e12f9a14",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 10.3
+    },
+    {
+     "task": "e3721c99",
+     "transform": null,
+     "rule": null,
+     "first": [],
+     "second": [],
+     "found": [],
+     "memory_error": true,
+     "seconds": 7.0
+    },
+    {
+     "task": "e376de54",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 22.3
+    },
+    {
+     "task": "e8686506",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "e87109e9",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "edb79dae",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 5.1
+    },
+    {
+     "task": "eee78d87",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "f560132c",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "f931b4a8",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    },
+    {
+     "task": "faa9f03d",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 27.1
+    },
+    {
+     "task": "fc7cae8d",
+     "transform": null,
+     "rule": null,
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
+     "found": [],
+     "seconds": 0.0
+    }
+   ]
+  }
+ }
+}

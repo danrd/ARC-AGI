@@ -17,7 +17,7 @@ import numpy as np
 from data.configs.env_configs import COLORS_MAPPING
 from symbolic.selectors import Piece
 
-SHAPES = ("box", "inside", "ring", "border", "row", "column", "cross",
+SHAPES = ("box", "inside", "ring", "border", "halo4", "halo8", "row", "column", "cross",
           "up", "down", "left", "right",
           "ray_up", "ray_down", "ray_left", "ray_right",
           "up_left", "up_right", "down_left", "down_right",
@@ -110,6 +110,17 @@ def area(shape: str, obj: Piece, others: Sequence[Piece], grid_shape,
         for r, c in own:
             if any((r + dr, c + dc) not in own for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))):
                 mask[r, c] = True
+    elif shape in ("halo4", "halo8"):
+        own = set(obj.coords)
+        rows_n, cols_n = grid_shape
+        nbrs = ((-1, 0), (1, 0), (0, -1), (0, 1)) if shape == "halo4" else (
+            (-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)
+        )
+        for r, c in own:
+            for dr, dc in nbrs:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows_n and 0 <= nc < cols_n and (nr, nc) not in own:
+                    mask[nr, nc] = True
     elif shape == "row":
         mask[rows] = True
     elif shape == "column":

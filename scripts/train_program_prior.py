@@ -26,6 +26,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from data.datasets.splits import load_split  # noqa: E402
 from rl.program_env import ProgramEnv  # noqa: E402
 from rl.program_policy import (  # noqa: E402
+    STATE_DIM,
     action_targets,
     load_prior,
     position_colour_roles,
@@ -34,6 +35,7 @@ from rl.program_policy import (  # noqa: E402
     train_prior,
 )
 from rl.program_search import answers, beam_search, mcts_search, progressive_beam_search  # noqa: E402
+from rl.shape_programs import reachable_shape_candidates, search_shape_program, shape_answers  # noqa: E402
 
 _WORKER_PRIOR = None
 
@@ -54,6 +56,11 @@ def same_shape_tasks(split: str, dataset: str = "ARC"):
     ]
 
 
+def all_split_tasks(split: str, dataset: str = "ARC"):
+    chals, sols = load_split(split, dataset)
+    return [(tid, chals[tid], sols[tid]) for tid in chals]
+
+
 def _run_search(search_kind, env, steps, seconds, rng, prior_fn, value_weight, puct_c, on_step=None):
     if search_kind == "beam":
         return beam_search(env, steps=steps, seconds=seconds, rng=rng, prior_fn=prior_fn, on_step=on_step)
@@ -70,9 +77,31 @@ def _run_search(search_kind, env, steps, seconds, rng, prior_fn, value_weight, p
 
 def _harvest_one(args):
     tid, ch, sol_list, search_kind, steps, seconds, seed, puct_c, value_weight, temperature, floor, env_opts = args
-    pairs = [(p["input"], p["output"]) for p in ch["train"]]
-    test_ins = [np.asarray(t["input"]) for t in ch["test"]]
+    raw_pairs = [(np.asarray(p["input"]), np.asarray(p["output"])) for p in ch["train"]]
+    raw_tests = [np.asarray(t["input"]) for t in ch["test"]]
     truths = [np.asarray(s) for s in sol_list]
+
+    if all(i.shape == o.shape for i, o in raw_pairs):
+        pairs, test_ins = raw_pairs, raw_tests
+    else:
+        cands = reachable_shape_candidates(raw_pairs, raw_tests)
+        # Skip unreachable or 0-step exact shape matches (no ProgramEnv steps to harvest).
+        if not cands or cands[0].initial_match >= 1.0 - 1e-12:
+            empty_x = np.zeros((0, STATE_DIM), dtype=np.float32)
+            empty_y = np.zeros((0, 7), dtype=np.int64)
+            empty_w = np.zeros((0,), dtype=np.float32)
+            return {
+                "task": tid, "train_solved": bool(cands and cands[0].initial_match >= 1.0 - 1e-12),
+                "test_ok1": bool(cands and cands[0].initial_match >= 1.0 - 1e-12
+                                 and all(np.array_equal(g, tr) for g, tr in zip(cands[0].test_inputs, truths))),
+                "test_ok2": bool(cands and cands[0].initial_match >= 1.0 - 1e-12
+                                 and all(np.array_equal(g, tr) for g, tr in zip(cands[0].test_inputs, truths))),
+                "closeness": 1.0 if (cands and cands[0].initial_match >= 1.0 - 1e-12) else 0.0,
+                "steps": 0, "program": [cands[0].name] if cands else [],
+                "xs": empty_x, "ys": empty_y, "ws": empty_w, "vs": empty_w,
+            }
+        pairs, test_ins = cands[0].pairs, cands[0].test_inputs
+
     env = ProgramEnv(pairs, test_inputs=test_ins, **env_opts)
 
     prior_fn = (None if _WORKER_PRIOR is None
@@ -161,24 +190,49 @@ def _eval_one(args):
     test_ins = [np.asarray(t["input"]) for t in ch["test"]]
     truths = [np.asarray(s) for s in sol_list]
     t0 = time.time()
-    env = ProgramEnv(pairs, test_inputs=test_ins, **env_opts)
     prior_fn = (None if _WORKER_PRIOR is None
                 else (lambda e, p: _WORKER_PRIOR.predict(e, p, temperature=temperature, floor=floor)))
-    found = _run_search(
-        search_kind, env, steps, seconds, np.random.default_rng(seed),
-        prior_fn, value_weight, puct_c,
+    if all(np.shape(i) == np.shape(o) for i, o in pairs) and search_kind == "mcts":
+        env = ProgramEnv(pairs, test_inputs=test_ins, **env_opts)
+        found = _run_search(
+            search_kind, env, steps, seconds, np.random.default_rng(seed),
+            prior_fn, value_weight, puct_c,
+        )
+        rec = {
+            "dataset": ds, "task": tid,
+            "train_solved": found.solved, "closeness": round(found.closeness, 4),
+            "steps": found.steps, "seconds": round(time.time() - t0, 2),
+            "program": [list(a) for a in found.program],
+            "test_ok1": False, "test_ok2": False, "n_answers": 0,
+        }
+        if found.solved:
+            ok1_all, ok2_all, n_ans = [], [], []
+            for tin, tr in zip(test_ins, truths):
+                ans = answers(env, found.path, tin)
+                n_ans.append(len(ans))
+                ok1_all.append(bool(ans and ans[0].shape == tr.shape and np.array_equal(ans[0], tr)))
+                ok2_all.append(any(g.shape == tr.shape and np.array_equal(g, tr) for g in ans[:2]))
+            rec["test_ok1"] = all(ok1_all)
+            rec["test_ok2"] = all(ok2_all)
+            rec["n_answers"] = n_ans[0] if n_ans else 0
+        return rec
+
+    res = search_shape_program(
+        pairs, test_inputs=test_ins, seconds=seconds or 4.0,
+        search_kind="progressive" if search_kind == "progressive" else "beam",
+        rng=np.random.default_rng(seed), prior_fn=prior_fn, **env_opts,
     )
     rec = {
         "dataset": ds, "task": tid,
-        "train_solved": found.solved, "closeness": round(found.closeness, 4),
-        "steps": found.steps, "seconds": round(time.time() - t0, 2),
-        "program": [list(a) for a in found.program],
+        "train_solved": res.solved, "closeness": round(res.closeness, 4),
+        "steps": res.steps, "seconds": round(time.time() - t0, 2),
+        "transform": res.transform, "program": res.program,
         "test_ok1": False, "test_ok2": False, "n_answers": 0,
     }
-    if found.solved:
+    if res.solved:
         ok1_all, ok2_all, n_ans = [], [], []
         for tin, tr in zip(test_ins, truths):
-            ans = answers(env, found.path, tin)
+            ans = shape_answers(res, tin)
             n_ans.append(len(ans))
             ok1_all.append(bool(ans and ans[0].shape == tr.shape and np.array_equal(ans[0], tr)))
             ok2_all.append(any(g.shape == tr.shape and np.array_equal(g, tr) for g in ans[:2]))
@@ -205,6 +259,8 @@ def main():
     parser.add_argument("--temperature", type=float, default=1.2)
     parser.add_argument("--floor", type=float, default=0.05)
     parser.add_argument("--epochs", type=int, default=40)
+    parser.add_argument("--include-diff-shape", action="store_true",
+                        help="include shape-changing tasks via rl.shape_programs pre-transforms")
     parser.add_argument("--out", default=str(REPO_ROOT / "data" / "experiments" / "program_prior.pt"))
     parser.add_argument("--eval-only", action="store_true", help="skip training and evaluate --out on eval splits")
     parser.add_argument("--eval-out", default=None, help="Optional JSON path for ARC-1 & ARC-2 evaluation records")
@@ -222,9 +278,9 @@ def main():
     prior_path: Optional[str] = str(out_path) if args.eval_only else None
 
     if not args.eval_only:
-        train_tasks = same_shape_tasks("training", "ARC")
-        print(f"ARC-1 training same-shape tasks: {len(train_tasks)} | search={args.search} | "
-              f"workers={args.workers} | steps={args.steps} | seconds={args.seconds} | opts={env_opts}", flush=True)
+        train_tasks = all_split_tasks("training", "ARC") if args.include_diff_shape else same_shape_tasks("training", "ARC")
+        print(f"ARC-1 training tasks: {len(train_tasks)} (diff_shape={args.include_diff_shape}) | "
+              f"search={args.search} | workers={args.workers} | steps={args.steps} | seconds={args.seconds} | opts={env_opts}", flush=True)
 
         # Fixed 85/15 task-level split inside ARC-1 training for early stopping
         val_tasks = set(tid for i, (tid, _, _) in enumerate(train_tasks) if i % 7 == 0)
@@ -278,7 +334,8 @@ def main():
         print("\n=== Evaluating trained ProgramPriorNet on held-out ARC-1 & ARC-2 evaluation ===", flush=True)
         eval_work = []
         for ds in ("ARC", "ARC2"):
-            for tid, ch, sol in same_shape_tasks("evaluation", ds):
+            eval_list = all_split_tasks("evaluation", ds) if args.include_diff_shape else same_shape_tasks("evaluation", ds)
+            for tid, ch, sol in eval_list:
                 eval_work.append((ds, tid, ch, sol, args.search, args.steps, args.seconds, 0, args.puct_c,
                                   args.value_weight, args.temperature, args.floor, env_opts))
         t_ev = time.time()

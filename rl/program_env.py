@@ -55,6 +55,10 @@ MAX_APPLICATIONS = 64
 #: The transforms that turn an object over or round, as numpy does it.
 TURNS = {"flipud": np.flipud, "fliplr": np.fliplr, "rotate90": lambda box: np.rot90(box, k=-1)}
 
+#: One-cell object shift that clips cells crossing the grid edge (unlike shift_object_*, which refuses).
+SHIFT_CLIP_STEPS = {"shift_clip_N": (-1, 0), "shift_clip_S": (1, 0), "shift_clip_E": (0, 1), "shift_clip_W": (0, -1)}
+SHIFT_CLIP_NAMES = tuple(SHIFT_CLIP_STEPS)
+
 
 def turned(grid, obj, turn, background: int) -> Optional[np.ndarray]:
     """`grid` with the object turned inside its own box, None if it would
@@ -203,13 +207,19 @@ class Scene:
     def __init__(self, grid, background: int):
         self.grid = np.asarray(grid)
         self.background = background
-        self.areas = Areas(self.grid.shape, self.grid, background)
+        self._areas: Optional[Areas] = None
         self._pieces: Dict[Level, list] = {}
         self._objects: Dict[Tuple[int, int], GridObject] = {}
         self._picked: Dict[Tuple[Level, str], Tuple[int, ...]] = {}
         #: What transforms have done to this grid, see ProgramEnv._reused.
         self.changes: Dict[tuple, Optional[Change]] = {}
         self._absent: Optional[List[int]] = None
+
+    @property
+    def areas(self) -> Areas:
+        if self._areas is None:
+            self._areas = Areas(self.grid.shape, self.grid, self.background)
+        return self._areas
 
     def pieces(self, level: Level) -> List[Piece]:
         if level not in self._pieces:
@@ -338,7 +348,8 @@ class ProgramEnv(gymnasium.Env):
         colours = output_colours(*self.targets)
         sources = output_colours(*self.inputs, *test_inputs)
         transforms = build_vocabulary(colours, ALL_DIRECTIONS, sources=sources)
-        return [name for name in transforms.values() if name != "submit"] + ["erase"] + stroke_names(colours)
+        return ([name for name in transforms.values() if name != "submit"]
+                + ["erase", *SHIFT_CLIP_NAMES] + stroke_names(colours))
 
     def takes_two(self, name: str) -> bool:
         return self._two[name]
@@ -406,6 +417,19 @@ class ProgramEnv(gymnasium.Env):
             after = scene.grid.copy()
             for i in first:
                 after[tuple(zip(*pieces[i].coords))] = scene.background
+            return after
+        if action.name in SHIFT_CLIP_STEPS:
+            dr, dc = SHIFT_CLIP_STEPS[action.name]
+            pieces = scene.pieces(action.level)
+            h, w = scene.grid.shape
+            after = scene.grid.copy()
+            for i in first:
+                after[tuple(zip(*pieces[i].coords))] = scene.background
+            for i in first:
+                for r, c in pieces[i].coords:
+                    nr, nc = r + dr, c + dc
+                    if 0 <= nr < h and 0 <= nc < w:
+                        after[nr, nc] = scene.grid[r, c]
             return after
         if self.reuse and action.name not in self._copies:
             return self._reused(scene, action, first)

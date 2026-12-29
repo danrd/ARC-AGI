@@ -59,7 +59,7 @@ nothing.
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
-| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`) and copies of one object at another (`rl/copies.py`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`), guided by `rl/program_policy.py` (`ProgramPriorNet`, trained by `scripts/train_program_prior.py`) |
+| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`) and copies of one object at another (`rl/copies.py`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`, `progressive_beam_search`), extended to shape-changing tasks by `rl/shape_programs.py` (`search_shape_program`), guided by `rl/program_policy.py` (`ProgramPriorNet`, trained by `scripts/train_program_prior.py`) |
 | the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
@@ -249,23 +249,23 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
-  rl["rl (25)"]
+  rl["rl (26)"]
   scripts["scripts (31)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (112)"]
+  tests["tests (113)"]
   utils["utils (3)"]
-  tests -->|134| rl
+  tests -->|135| rl
   tests -->|48| subsymbolic
   tests -->|47| symbolic
   tests -->|44| orchestration
   orchestration -->|32| subsymbolic
   scripts -->|29| rl
   tests -->|24| data
-  rl -->|18| symbolic
+  rl -->|21| symbolic
   tests -->|15| scripts
   rl -->|14| data
-  scripts -->|12| data
+  scripts -->|13| data
   scripts -->|10| symbolic
   scripts -->|8| subsymbolic
   orchestration -->|7| rl
@@ -292,7 +292,7 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 13 |
+| `data.datasets.splits` | 14 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -336,6 +336,7 @@ graph TD
 | `rl.rl_job` | 6 |
 | `rl.rl_module` | 6 |
 | `rl.search_hints` | 19 |
+| `rl.shape_programs` | 3 |
 | `rl.strokes` | 4 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
@@ -385,17 +386,17 @@ graph TD
 | `subsymbolic.subsymbolic_module` | 7 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
-| `symbolic.cell_features` | 5 |
+| `symbolic.cell_features` | 6 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
-| `symbolic.grid_transforms` | 1 |
+| `symbolic.grid_transforms` | 2 |
 | `symbolic.invariants` | 5 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 8 |
+| `symbolic.selectors` | 9 |
 | `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
@@ -409,7 +410,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (18):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (21):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

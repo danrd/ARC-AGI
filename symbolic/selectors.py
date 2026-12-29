@@ -23,12 +23,12 @@ from scipy import ndimage
 from symbolic.objects_analysis import GridObject
 
 #: How a grid is cut into objects: 0 does not cut it, the grid is one object;
-#: 1 joins touching cells of any colour, 2 only cells of one colour. The last
-#: two are what summaries.GridSummary finds under the same numbers. 0 is
-#: there for the grids with no background to stand out from - a step that
-#: turns the whole grid over or swaps two of its colours has no other object
-#: to name.
-LEVELS = (0, 1, 2)
+#: 1 joins touching cells of any colour, 2 only cells of one colour, 3 groups
+#: all cells of each non-background colour into one object (even disconnected).
+#: Levels 1 and 2 are what summaries.GridSummary finds under the same numbers.
+#: 0 is there for the grids with no background to stand out from; 3 is there
+#: for disconnected same-colour patterns (dashed frames, constellations).
+LEVELS = (0, 1, 2, 3)
 
 #: The cuts that find ground instead of objects: the patches of background
 #: joined by side. By side, because objects are joined by corner as well: a
@@ -130,6 +130,12 @@ def pieces_of(grid, background: int, level: Union[int, str]) -> List[Piece]:
                 own, more = ndimage.label(grid == colour, structure=_EVERY_WAY)
                 labels[own > 0] = own[own > 0] + count
                 count += more
+    elif level == 3:
+        labels, count = np.zeros(grid.shape, dtype=int), 0
+        for colour in np.unique(grid).tolist():
+            if colour != background:
+                count += 1
+                labels[grid == colour] = count
     elif level in REGION_LEVELS:
         labels, count = ndimage.label(grid == background)
         if level != "regions":

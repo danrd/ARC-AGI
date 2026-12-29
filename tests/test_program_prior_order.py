@@ -37,6 +37,33 @@ def test_the_family_the_prior_favours_comes_first_however_few_its_steps():
     assert family_of(next(steps).name) == "flipud"
 
 
+def test_by_prior_groups_colours_of_same_pattern_best_paint_first():
+    from rl.program_env import pattern_of
+    from rl.program_policy import N_PAINT_ROLES
+    env = env_of(names=["red_recolor", "blue_recolor", "green_recolor", "flipud"], reuse=True)
+    # Give colour 3 (green) role 2 (top1_added), colour 1 (blue) role 3, colour 2 (red) role 6.
+    roles = [6] * 10
+    roles[3], roles[1], roles[2] = 2, 3, 6
+    paint_role = tuple(0.7 if i == 2 else (0.2 if i == 3 else 0.1 / (N_PAINT_ROLES - 2)) for i in range(N_PAINT_ROLES))
+    base = prior_for("recolor", sure=0.9)
+    prior = NodePrior(
+        family=base.family, direction=base.direction, behind=base.behind,
+        level=base.level, first=base.first, second=base.second, value=base.value,
+        paint_role=paint_role, colour_to_role=tuple(roles),
+    )
+    ordered = list(_by_prior(env, env.start(), prior, np.random.default_rng(0)))
+    # Whenever a recolor wording appears, all 3 colours must follow contiguously in green -> blue -> red order.
+    i = 0
+    while i < len(ordered):
+        if pattern_of(ordered[i].name) is not None:
+            chunk = ordered[i:i + 3]
+            assert [(a.level, a.first, a.second) for a in chunk] == [(chunk[0].level, chunk[0].first, chunk[0].second)] * 3
+            assert [a.name for a in chunk] == ["green_recolor", "blue_recolor", "red_recolor"]
+            i += 3
+        else:
+            i += 1
+
+
 def test_a_beam_takes_a_prior_or_a_record_but_not_both():
     env = env_of()
     with pytest.raises(ValueError, match="not by both"):

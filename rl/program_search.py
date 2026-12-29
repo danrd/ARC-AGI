@@ -36,8 +36,22 @@ import numpy as np
 
 from rl.action_structure import parse_name
 from rl.mcts import SearchPolicy, widening_limit
-from rl.program_env import Action, Position, ProgramEnv, position_key
+from rl.program_env import Action, Position, ProgramEnv, pattern_of, position_key
 from rl.strokes import parse_stroke
+
+
+@lru_cache(maxsize=None)
+def _reuse_group_of(name: str) -> tuple:
+    """Group key for actions that share work inside `Scene` (`scene.changes`
+    for `PAINTERS` patterns, `scene.areas` for strokes). Grouping colours of
+    the same pattern together turns cache misses into consecutive cache hits."""
+    pattern = pattern_of(name)
+    if pattern is not None:
+        return ("paint", pattern.parts)
+    stroke = parse_stroke(name)
+    if stroke is not None:
+        return ("stroke", stroke.shape)
+    return ("name", name)
 
 
 @lru_cache(maxsize=None)
@@ -174,7 +188,13 @@ def _by_prior(env: ProgramEnv, position: Position, prior, rng) -> Iterator[Actio
     """Every step from a position, drawn without replacement with the
     prior's probabilities: of the family, of the name in its family, of the
     words after it. So a family of hundreds of names weighs no more than
-    one of a few."""
+    one of a few.
+
+    Colours that share a `reuse` pattern (or stroke mask) are grouped with the
+    same `(group, wording)` draw and yielded together in descending `name_prior`
+    order, so one expensive transform/mask computation immediately amortizes
+    across all of its colours (highest-prior paint roles first).
+    """
     wordings = env.wordings(position)
     words = [np.log(_shares(np.exp([prior.wording_score(w) for w in kind]))) if kind else np.zeros(0)
              for kind in wordings]
@@ -185,20 +205,35 @@ def _by_prior(env: ProgramEnv, position: Position, prior, rng) -> Iterator[Actio
     if not families:
         return
     even = 1.0 / len(families)
-    scores, of_name, of_words = [], [], []
+    groups: List[Tuple[int, List[int]]] = []
+    scores, of_group, of_words = [], [], []
     for family, members in families.items():
         share = math.log(prior.family.get(family, even))
-        for i, own in zip(members, np.log(_shares([prior.name_prior(env.names[i]) for i in members]))):
-            kind = words[env.follows[i]]
-            scores.append(share + own + kind)
-            of_name.append(np.full(len(kind), i))
-            of_words.append(np.arange(len(kind)))
+        member_own = np.log(_shares([prior.name_prior(env.names[i]) for i in members]))
+        by_group: Dict[tuple, List[Tuple[float, int]]] = {}
+        for i, own in zip(members, member_own):
+            gkey = (_reuse_group_of(env.names[i]), int(env.follows[i]))
+            by_group.setdefault(gkey, []).append((float(own), i))
+        for (_, follow_kind), items in by_group.items():
+            # Best paint role / name_prior first inside each reuse pattern.
+            items.sort(key=lambda pair: (-pair[0], pair[1]))
+            log_owns = np.array([own for own, _ in items], dtype=float)
+            top = float(log_owns[0])
+            group_log_mass = share + top + math.log(float(np.exp(log_owns - top).sum()))
+            g_idx = len(groups)
+            groups.append((follow_kind, [idx for _, idx in items]))
+            kind = words[follow_kind]
+            scores.append(group_log_mass + kind)
+            of_group.append(np.full(len(kind), g_idx, dtype=np.int64))
+            of_words.append(np.arange(len(kind), dtype=np.int64))
     scores = np.concatenate(scores)
-    of_name, of_words = np.concatenate(of_name), np.concatenate(of_words)
-    # Sorting by the logarithm with Gumbel noise added is that drawing.
+    of_group, of_words = np.concatenate(of_group), np.concatenate(of_words)
+    # Sorting by the logarithm with Gumbel noise added draws groups without replacement.
     for k in np.argsort(-(scores + rng.gumbel(size=len(scores))), kind="stable"):
-        i = int(of_name[k])
-        yield Action(env.names[i], *wordings[env.follows[i]][of_words[k]])
+        follow_kind, member_indices = groups[int(of_group[k])]
+        wording = wordings[follow_kind][int(of_words[k])]
+        for i in member_indices:
+            yield Action(env.names[i], *wording)
 
 
 class _BeamEntry:
@@ -255,6 +290,8 @@ def progressive_beam_search(
             pool_cap = max(width * 4, 12)
             pool.sort(key=lambda e: -e.score)
             if len(pool) > pool_cap:
+                for dropped in pool[pool_cap:]:
+                    env.forget(dropped.position)
                 del pool[pool_cap:]
             active = [e for e in pool if not e.exhausted][:width]
             if not active:
@@ -273,6 +310,7 @@ def progressive_beam_search(
                     action = next(entry.steps_iter, None)
                     if action is None:
                         entry.exhausted = True
+                        env.forget(entry.position)
                         break
                     progressed = True
                     entry.expanded += 1

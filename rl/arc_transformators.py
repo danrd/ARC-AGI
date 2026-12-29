@@ -151,7 +151,10 @@ def all_on_grid(coords, grid_shape) -> bool:
 def evaluate_match_configuration(obj1: 'GridObject', obj2: 'GridObject',
                                  position: tuple, rotation_idx: int,
                                  all_grid_objects: List['GridObject'],
-                                 grid: np.ndarray, box_cache: Dict = None) -> Dict:
+                                 grid: np.ndarray, box_cache: Dict = None,
+                                 rotation_coords: List[tuple] = None,
+                                 blocked: set = None,
+                                 original_holes: int = None) -> Dict:
     """Evaluate a potential match configuration between two objects.
     Args:
         obj1: First GridObject
@@ -166,7 +169,8 @@ def evaluate_match_configuration(obj1: 'GridObject', obj2: 'GridObject',
         - compactness: Measure of how compact the resulting shape is
     """
     # Get the rotated coordinates for obj2
-    rotation_coords = get_rotations(obj2.coords)[rotation_idx]
+    if rotation_coords is None:
+        rotation_coords = get_rotations(obj2.coords)[rotation_idx]
 
     # Calculate the offset based on position and reference point
     offset_x = position[0] - rotation_coords[0][0]
@@ -183,15 +187,20 @@ def evaluate_match_configuration(obj1: 'GridObject', obj2: 'GridObject',
     if not all_on_grid(shifted_coords, grid.shape):
         return {"valid": False, "hole_reduction": 0, "compactness": 0}
 
-    # Check if the shifted obj2 intersects with obj1 coords
-    if not check_intersection(obj1.coords, shifted_coords):
-        # Check if shifted obj2 intersects with any other grid objects
-        for other_obj in all_grid_objects:
-            # Fix the object equality check - avoid direct comparison
-            if id(other_obj) != id(obj1) and id(other_obj) != id(obj2):
-                if check_intersection(other_obj.coords, shifted_coords):
-                    return {"valid": False, "hole_reduction": 0, "compactness": 0}
+    # Check if the shifted obj2 intersects with obj1 or any other grid object
+    if blocked is not None:
+        if any(cell in blocked for cell in shifted_coords):
+            return {"valid": False, "hole_reduction": 0, "compactness": 0}
+        intersects = False
+    else:
+        intersects = check_intersection(obj1.coords, shifted_coords)
+        if not intersects:
+            for other_obj in all_grid_objects:
+                if id(other_obj) != id(obj1) and id(other_obj) != id(obj2):
+                    if check_intersection(other_obj.coords, shifted_coords):
+                        return {"valid": False, "hole_reduction": 0, "compactness": 0}
 
+    if not intersects:
         # Create a temporary merged object to evaluate. Both sides are made
         # lists first: obj1.coords is a tuple and shifted_coords a list, and
         # `tuple + list` is a TypeError rather than the concatenation it
@@ -207,7 +216,8 @@ def evaluate_match_configuration(obj1: 'GridObject', obj2: 'GridObject',
             grid, merged_coords, box_cache=box_cache)
 
         # Calculate hole reduction
-        original_holes = count_holes(obj1) + count_holes(obj2)
+        if original_holes is None:
+            original_holes = count_holes(obj1) + count_holes(obj2)
         hole_reduction = original_holes - merged_holes
 
         # Calculate compactness (area of bounding box / number of cells)
@@ -241,6 +251,15 @@ def find_best_object_match(obj1: 'GridObject', obj2: 'GridObject',
 
     # Get all possible adjacent positions for obj1
     adjacent_positions = calculate_adjacency_positions(obj1)
+    rotations = get_rotations(obj2.coords)
+    if not rotations:
+        return None
+    blocked = set(obj1.coords)
+    id1, id2 = id(obj1), id(obj2)
+    for other_obj in all_grid_objects:
+        if id(other_obj) != id1 and id(other_obj) != id2:
+            blocked.update(other_obj.coords)
+    original_holes = count_holes(obj1) + count_holes(obj2)
 
     # One dict for this loop, and not beyond it: the grid is fixed here,
     # so two candidates with the same bounding box have the same hole
@@ -248,12 +267,13 @@ def find_best_object_match(obj1: 'GridObject', obj2: 'GridObject',
     box_cache = {}
 
     # Try all rotations of obj2
-    for rotation_idx in range(4):
+    for rotation_idx, rotation_coords in enumerate(rotations):
         # Try placing obj2 at each adjacent position of obj1
         for position in adjacent_positions:
             match_config = evaluate_match_configuration(
                 obj1, obj2, position, rotation_idx, all_grid_objects, grid,
-                box_cache=box_cache
+                box_cache=box_cache, rotation_coords=rotation_coords,
+                blocked=blocked, original_holes=original_holes
             )
 
             if match_config["valid"]:

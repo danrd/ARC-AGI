@@ -24,7 +24,7 @@ import torch.nn.functional as F
 from data.configs.env_configs import ALL_DIRECTIONS, COLORS_MAPPING
 from rl.action_structure import parse_name
 from rl.copies import COPY_NAMES
-from rl.program_env import Action, Level, Position, ProgramEnv
+from rl.program_env import SHIFT_CLIP_NAMES, Action, Level, Position, ProgramEnv
 from rl.program_search import family_of
 from rl.search_hints import build_vocabulary
 from rl.strokes import parse_stroke, stroke_names
@@ -34,7 +34,7 @@ from symbolic.selectors import LEVELS, REGION_LEVELS, SELECTOR_NAMES
 def _all_families() -> Tuple[str, ...]:
     all_colours = [COLORS_MAPPING[i] for i in range(10)]
     vocab = [n for n in build_vocabulary(all_colours, ALL_DIRECTIONS, sources=all_colours).values() if n != "submit"]
-    vocab += ["erase", *COPY_NAMES] + stroke_names(all_colours)
+    vocab += ["erase", *SHIFT_CLIP_NAMES, *COPY_NAMES] + stroke_names(all_colours)
     return tuple(sorted({family_of(n) for n in vocab}))
 
 

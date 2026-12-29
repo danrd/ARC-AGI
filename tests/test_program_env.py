@@ -14,7 +14,7 @@ import pytest
 from gymnasium.utils.env_checker import check_env
 
 from rl.arc_world import World
-from rl.program_env import MAX_APPLICATIONS, PAD, TURNS, Action, ProgramEnv, Scene, position_key
+from rl.program_env import MAX_APPLICATIONS, PAD, SHIFT_CLIP_NAMES, TURNS, Action, ProgramEnv, Scene, position_key
 from rl.strokes import SHAPES, area, parse_stroke, stroke_names
 from symbolic.selectors import LEVELS, MAX_OBJECTS, SELECTOR_NAMES, SELECTORS, pieces_of
 from symbolic.summaries import Cell2Obj, GridSummary
@@ -82,7 +82,7 @@ class TestObjects:
 
     def test_an_unknown_level_is_an_error(self):
         with pytest.raises(ValueError):
-            pieces_of(BIG_AND_SMALL, 0, 3)
+            pieces_of(BIG_AND_SMALL, 0, 99)
 
 
 class TestSelectors:
@@ -239,11 +239,13 @@ class TestAProgram:
         rng = np.random.default_rng(seed)
         a_grid = rng.choice([0, 0, 0, 0, 1, 2], size=(7, 8))
         env = ProgramEnv([(a_grid, rng.choice([0, 1, 2], size=a_grid.shape))])
-        names = [name for name in env.names if "_stroke_" not in name and name not in TURNS and name != "erase"]
+        names = [name for name in env.names
+                 if "_stroke_" not in name and name not in TURNS and name != "erase" and name not in SHIFT_CLIP_NAMES]
         world = World(objects=[], actions_dict=dict(enumerate(names)))
         for level in LEVELS:
             measured = GridSummary(grid=a_grid, shape=a_grid.shape, levels=[level]).repr_levels[level].objects \
-                if level else [piece.measured("complex_0", a_grid, 0) for piece in pieces_of(a_grid, 0, 0)]
+                if level in (1, 2) else [piece.measured(f"complex_{i}", a_grid, 0)
+                                         for i, piece in enumerate(pieces_of(a_grid, 0, level))]
             measured = sorted(measured, key=lambda obj: min(obj.coords))
             cells = Cell2Obj({cell: i for i, obj in enumerate(measured) for cell in obj.coords})
             scene = Scene(a_grid, 0)
@@ -404,3 +406,36 @@ class TestNewPrimitives:
         env = ProgramEnv([(a_grid, a_grid)], names=["directed_gravity_E"])
         out = env.run([Action("directed_gravity_E", 2, "all")], a_grid)
         assert np.array_equal(out, grid("000012"))
+
+    def test_level_3_groups_disconnected_cells_by_colour(self):
+        # Level 2 splits the isolated 5 inside the top gap into a second component; level 3 keeps one piece.
+        g = grid(
+            "0505050",
+            "0500050",
+            "0555550",
+        )
+        assert len(pieces_of(g, 0, 2)) == 2
+        by_col = pieces_of(g, 0, 3)
+        assert len(by_col) == 1 and by_col[0].colours == (5,)
+        env = ProgramEnv([(g, g)], names=["flipud"])
+        assert np.array_equal(env.run([Action("flipud", 3, "all")], g), g[::-1])
+
+    def test_halo4_and_halo8_follow_actual_object_cells(self):
+        # L-shaped object where bbox ring differs from true cell halo.
+        g = grid(
+            "00000",
+            "01000",
+            "01100",
+            "00000",
+        )
+        env = ProgramEnv([(g, g)], names=["red_stroke_halo4_behind", "red_stroke_halo8_behind"])
+        h4 = env.run([Action("red_stroke_halo4_behind", 1, "all")], g)
+        h8 = env.run([Action("red_stroke_halo8_behind", 1, "all")], g)
+        assert np.array_equal(h4, grid("02000", "21200", "21120", "02200"))
+        assert np.array_equal(h8, grid("22200", "21220", "21120", "22220"))
+
+    def test_shift_clip_moves_edge_touching_object_with_clipping(self):
+        g = grid("444", "000", "000")
+        env = ProgramEnv([(g, g)], names=["shift_clip_W"])
+        out = env.run([Action("shift_clip_W", 1, "all")], g)
+        assert np.array_equal(out, grid("440", "000", "000"))

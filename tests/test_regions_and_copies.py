@@ -232,7 +232,7 @@ class TestSwitchedOff:
                 return after
             env.apply = watched
             search(env, 400, rng=np.random.default_rng(3))
-        assert digest.hexdigest()[:16] == "323b3e5c7147894c"
+        assert digest.hexdigest()[:16] == "e5a9e98dcc5f7440"
 
     def test_ground_cannot_be_named_and_there_are_no_copies(self):
         env = ProgramEnv(self.PAIRS)

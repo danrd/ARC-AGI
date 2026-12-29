@@ -28,23 +28,41 @@ DATA = REPO_ROOT / "data" / "datasets" / "ARC"
 _DEFAULT_DATA = DATA
 
 
+#: Per-worker virtual memory cap so one huge grid raises MemoryError instead of OOM-killing the whole pool.
+MEMORY_LIMIT = 3 * 2 ** 30
+
+
+def _limit_memory():
+    try:
+        import resource
+    except ImportError:
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
+    except (ValueError, OSError):
+        pass
+
+
 def probe(task, challenge, solutions, feature_sets, seconds, relational=True):
     """One task's record: every transformation with a rule, the one used, and whether each test input is right."""
     started = time.time()
     rule_search.RELATIONAL = relational
     record = {"task": task, "transform": None, "rule": None, "first": [], "second": [], "found": []}
     first, second = [], []
-    for test, solution in zip(challenge["test"], solutions):
-        found = transformed_rules.candidates(challenge["train"], np.asarray(test["input"]), feature_sets, seconds)
-        if not record["found"]:
-            record["found"] = [{"transform": c.transform, "feature_set": c.feature_set, "cost": round(c.cost, 2)}
-                               for c in found]
-            if found:
-                record.update(transform=found[0].transform, rule=found[0].rules[0].describe(), cost=found[0].cost)
-        guesses = transformed_rules.attempts(found) if found else []
-        right = [bool(g.shape == np.shape(solution) and np.array_equal(g, solution)) for g in guesses]
-        first.append(bool(right[:1] and right[0]))
-        second.append(any(right))
+    try:
+        for test, solution in zip(challenge["test"], solutions):
+            found = transformed_rules.candidates(challenge["train"], np.asarray(test["input"]), feature_sets, seconds)
+            if not record["found"]:
+                record["found"] = [{"transform": c.transform, "feature_set": c.feature_set, "cost": round(c.cost, 2)}
+                                   for c in found]
+                if found:
+                    record.update(transform=found[0].transform, rule=found[0].rules[0].describe(), cost=found[0].cost)
+            guesses = transformed_rules.attempts(found) if found else []
+            right = [bool(g.shape == np.shape(solution) and np.array_equal(g, solution)) for g in guesses]
+            first.append(bool(right[:1] and right[0]))
+            second.append(any(right))
+    except MemoryError:
+        record["memory_error"] = True
     record.update(first=first, second=second, seconds=round(time.time() - started, 1))
     return record
 
@@ -74,7 +92,7 @@ def main():
             challenges, solutions = load_split(split, args.dataset)
         tasks = [t for t in (args.tasks or challenges) if t in challenges][args.shard::args.shards]
         records = []
-        with ProcessPoolExecutor(args.workers) as pool:
+        with ProcessPoolExecutor(args.workers, initializer=_limit_memory) as pool:
             futures = {t: pool.submit(probe, t, challenges[t], solutions[t], args.sets, args.search_seconds,
                                       not args.no_relational) for t in tasks}
             for task, future in futures.items():

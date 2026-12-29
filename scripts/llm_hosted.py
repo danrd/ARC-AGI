@@ -39,6 +39,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from data.datasets.splits import DATASETS, load_split  # noqa: E402
 from orchestration.llm_only import grade, llm_only_params, shuffled_tasks, task_difficulties  # noqa: E402
 from orchestration.run import load_task  # noqa: E402
 
@@ -131,8 +132,9 @@ def solve(name, task, prompt, model, max_tokens, budget, difficulty=None, post=r
             "reply_tokens": usage.get("completion_tokens"), "usd": round(paid, 6), "reply": text, "reasoning": reasoning}
 
 
-def report(records, tasks):
-    base = {r["task"]: r for r in map(json.loads, BASE.read_text().splitlines())}
+def report(records, tasks, dataset="ARC"):
+    base = ({r["task"]: r for r in map(json.loads, BASE.read_text().splitlines())}
+            if dataset == "ARC" and BASE.exists() else {})
     runs = [r for r in records if r["task"] in tasks]
     if not runs:
         return print("no runs")
@@ -141,15 +143,18 @@ def report(records, tasks):
     print(f"{len(runs)} of {len(tasks)} tasks: solved {sum(r['solved'] for r in runs)}, holds a grid "
           f"{sum(r['parsed'] for r in runs)}, cut at the limit {sum(r['finish'] == 'length' for r in runs)}, "
           f"errors {sum(bool(r['error']) for r in runs)}")
-    print(f"the same {len(both)} tasks without reasoning: solved {sum(base[r['task']]['solved'] for r in both)}; gained "
-          f"{[r['task'] for r in both if r['solved'] and not base[r['task']]['solved']]}, lost "
-          f"{[r['task'] for r in both if base[r['task']]['solved'] and not r['solved']]}")
+    if both:
+        print(f"the same {len(both)} tasks without reasoning: solved {sum(base[r['task']]['solved'] for r in both)}; gained "
+              f"{[r['task'] for r in both if r['solved'] and not base[r['task']]['solved']]}, lost "
+              f"{[r['task'] for r in both if base[r['task']]['solved'] and not r['solved']]}")
     print(f"tokens a reply: median {tokens[len(tokens) // 2]}, most {tokens[-1]}; ${sum(r['usd'] for r in runs):.3f}; "
           f"providers {sorted({str(r['provider']) for r in runs})}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", default="ARC", choices=tuple(DATASETS))
+    parser.add_argument("--split", default="evaluation", choices=("training", "evaluation"))
     parser.add_argument("--model", default="google/gemma-4-31b-it")
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--max-tokens", type=int, default=32000)
@@ -158,12 +163,17 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--report", action="store_true", help="only sum up what is in --out")
     args = parser.parse_args()
-    difficulties = task_difficulties()
-    names = shuffled_tasks(difficulties)[:args.limit]
+    if args.dataset == "ARC" and args.split == "evaluation":
+        difficulties = task_difficulties()
+        names = shuffled_tasks(difficulties)[:args.limit or None]
+    else:
+        challenges, _ = load_split(args.split, args.dataset)
+        difficulties = {name: None for name in challenges}
+        names = list(challenges)[:args.limit or None]
     records = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
     if not args.report:
         done = {r["task"] for r in records}
-        tasks = {name: load_task("evaluation", name) for name in names if name not in done}
+        tasks = {name: load_task(args.split, name, args.dataset) for name in names if name not in done}
         texts = prompts(tasks, args.max_tokens)
         budget = Budget(args.max_usd, sum(r["usd"] for r in records))
         with ThreadPoolExecutor(args.workers) as pool, args.out.open("a") as out:
@@ -178,7 +188,7 @@ def main():
                 out.flush()
                 print(f"{record['task']}: solved={record['solved']} {record['finish']} {record['reply_tokens']} tokens "
                       f"${record['usd']} {record['error'] or ''}", flush=True)
-    report(records, names)
+    report(records, names, dataset=args.dataset)
 
 
 if __name__ == "__main__":

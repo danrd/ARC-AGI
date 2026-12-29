@@ -158,6 +158,27 @@ class TestTheOrderOfTrust:
         result = solve(arc_task, verify, dispatch(NO_SYMBOLIC, [TEXT]), handle)
         assert result["accepted_source"] == "llm"
 
+    def test_verified_program_rl_is_accepted_without_calling_verifier(self, arc_task):
+        verify = Verifier(False)
+        handle = Handle(ready={"status": "ok", "solution": RL_GRID, "rl_verified": True})
+        result = solve(arc_task, verify, dispatch(NO_SYMBOLIC, [TEXT]), handle)
+        assert result["accepted_source"] == "rl" and np.array_equal(result["solution"], RL_GRID)
+        assert verify.calls == []
+
+    def test_program_rl_module_solves_arc_task_and_sets_rl_verified(self):
+        from rl.arc_task import ARCSubtask, ARCTask
+        from rl.rl_module import ProgramRLModule
+
+        inp1 = np.array([[0, 0, 0, 0], [0, 1, 1, 0], [0, 0, 0, 0]])
+        out1 = np.array([[0, 0, 0, 0], [0, 2, 2, 0], [0, 0, 0, 0]])
+        inp2 = np.array([[0, 3, 0, 0], [0, 3, 3, 0], [0, 0, 0, 0]])
+        out2 = np.array([[0, 2, 0, 0], [0, 2, 2, 0], [0, 0, 0, 0]])
+        task = ARCTask("t", [ARCSubtask("t0", inp1, out1), ARCSubtask("t1", inp2, out2)], inp1, out1)
+        res = ProgramRLModule(seconds=3.0, prior_path=None, search_kind="two_phase").solve(task)
+        assert res["rl_verified"] is True
+        assert res["solution"] is not None and np.array_equal(res["solution"], out1)
+        assert res["module_results"]["source"] == "program"
+
 
 class TestTheModelIsCheckedNotTrusted:
     def test_the_second_model_is_asked_about_the_grid_the_text_reads_as(self, arc_task):

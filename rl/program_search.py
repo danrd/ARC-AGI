@@ -262,6 +262,7 @@ def progressive_beam_search(
     prior_fn=None,
     value_weight: float = 0.0,
     on_step=None,
+    max_depth: Optional[int] = None,
 ) -> Found:
     """Iterative-widening tapered beam search ordered by a learned prior.
 
@@ -275,14 +276,15 @@ def progressive_beam_search(
     search = _Search(env, steps, seconds)
     if search.found.solved:
         return search.found
+    depth_limit = env.max_steps if max_depth is None else min(env.max_steps, max_depth)
     root_pos = env.shared(search.start)
-    levels: List[List[_BeamEntry]] = [[] for _ in range(env.max_steps)]
+    levels: List[List[_BeamEntry]] = [[] for _ in range(depth_limit)]
     levels[0].append(_BeamEntry([], root_pos, 0.0, 0.0))
     rounds: List[Optional[int]] = [*schedule, None]
 
     for per_node in rounds:
         progressed = False
-        for depth in range(env.max_steps):
+        for depth in range(depth_limit):
             pool = levels[depth]
             if not pool:
                 continue
@@ -319,7 +321,7 @@ def progressive_beam_search(
                         on_step(entry.position, action, entry.value, None if after is None else after[1])
                     if search.found.solved:
                         return search.found
-                    if after is not None and depth + 1 < env.max_steps:
+                    if after is not None and depth + 1 < depth_limit:
                         pos, closeness = env.shared(after[0]), after[1]
                         rank_score = closeness
                         if prior_fn is not None and value_weight > 0.0:
@@ -330,6 +332,59 @@ def progressive_beam_search(
         if not progressed or search.over:
             break
     return search.found
+
+
+def two_phase_search(
+    env: ProgramEnv,
+    steps: Optional[int] = None,
+    seconds: Optional[float] = None,
+    beam_fraction: float = 0.75,
+    width: int = 12,
+    prog_max_depth: int = 2,
+    prog_schedule: Sequence[int] = (2500, 8000),
+    rng=None,
+    prior_fn=None,
+    value_weight: float = 0.0,
+    on_step=None,
+) -> Found:
+    """Breadth-first `beam_search` first (shortest-program-first for high @1
+    precision), falling back to depth-capped `progressive_beam_search` on the
+    remaining budget so large grids can still reach depths 2-3 without diving
+    into overfit depth-4 solutions."""
+    if steps is None and seconds is None:
+        raise ValueError("a search needs a budget, in steps or in seconds")
+    rng = np.random.default_rng() if rng is None else rng
+    began = time.process_time()
+    p1_steps = None if steps is None else max(1, int(steps * beam_fraction))
+    p1_secs = None if seconds is None else seconds * beam_fraction
+    first = beam_search(
+        env, steps=p1_steps, width=width, rng=rng, seconds=p1_secs,
+        prior_fn=prior_fn, on_step=on_step,
+    )
+    if first.solved:
+        return first
+    # If Phase 1 exhausted the whole space before hitting its budget, Phase 2 cannot help.
+    hit_steps = p1_steps is not None and first.steps >= p1_steps
+    hit_secs = p1_secs is not None and first.seconds >= p1_secs - 0.05
+    if not (hit_steps or hit_secs):
+        return first
+    rem_steps = None if steps is None else max(0, steps - first.steps)
+    rem_secs = None if seconds is None else max(0.0, seconds - (time.process_time() - began))
+    if (rem_steps is not None and rem_steps <= 0) or (rem_secs is not None and rem_secs <= 0.05):
+        return first
+    second = progressive_beam_search(
+        env, steps=rem_steps, widths=(1, 4, 3), schedule=prog_schedule,
+        rng=rng, seconds=rem_secs, prior_fn=prior_fn, value_weight=value_weight,
+        on_step=on_step, max_depth=min(env.max_steps, prog_max_depth),
+    )
+    winner = second if (second.solved or second.closeness > first.closeness) else first
+    return Found(
+        solved=winner.solved,
+        path=winner.path,
+        closeness=winner.closeness,
+        steps=first.steps + second.steps,
+        seconds=time.process_time() - began,
+    )
 
 
 class NameRecord:

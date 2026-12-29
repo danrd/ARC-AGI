@@ -67,10 +67,12 @@ def _rl_grid(solution) -> Optional[np.ndarray]:
 
 
 def hierarchical_decision_fn(verify: Callable[[Any, np.ndarray], bool],
-                             parse: Callable[[str], Any] = parse_llm_output
+                             parse: Callable[[str], Any] = parse_llm_output,
+                             trust_verified_program: bool = True
                              ) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
     """The agent graph's decision_fn: symbolic, then RL and the model, each
-    answer checked by `verify`.
+    answer checked by `verify` (except verified whole-task RL programs when
+    `trust_verified_program=True`).
 
     `verify(task, grid) -> bool` is the second model's verdict (LlmVerifier);
     `parse(text) -> grid` reads the first model's text - pass a partial of
@@ -83,6 +85,8 @@ def hierarchical_decision_fn(verify: Callable[[Any, np.ndarray], bool],
         grid = _rl_grid(state.get("rl_solution"))
         if grid is None:
             return False
+        if trust_verified_program and state.get("rl_verified"):
+            return True
         task = state["task"]
         key = (getattr(task, "label", id(task)), grid.shape, grid.tobytes())
         if key not in rl_verdicts:

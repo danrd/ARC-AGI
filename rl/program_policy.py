@@ -61,6 +61,11 @@ SELECTOR_INDEX: Dict[str, int] = {name: i for i, name in enumerate(SELECTOR_NAME
 PAIR_FEATURE_DIM = 37
 STATE_DIM = PAIR_FEATURE_DIM * 3
 
+#: Compact 2D spatial diff encoding for `ProgramPriorNet(use_spatial=True)`.
+SPATIAL_CHANNELS = 9
+SPATIAL_SIZE = 30
+MAX_SPATIAL_PAIRS = 3
+
 
 def position_colour_roles(env: ProgramEnv, position: Position) -> Tuple[Tuple[int, ...], Tuple[bool, ...]]:
     """Map each colour 0..9 to its invariant paint role (2..6) and whether it
@@ -318,15 +323,83 @@ def position_features(env: ProgramEnv, position: Position) -> np.ndarray:
     return np.concatenate([rows.mean(axis=0), rows.min(axis=0), rows.max(axis=0)]).astype(np.float32)
 
 
-class ProgramPriorNet(nn.Module):
-    """Compact MLP (~45k params) predicting factored action priors and value from `position_features`."""
+def position_spatial(env: ProgramEnv, position: Position) -> np.ndarray:
+    """`(MAX_SPATIAL_PAIRS, SPATIAL_CHANNELS, SPATIAL_SIZE, SPATIAL_SIZE)` uint8 binary tensor.
 
-    def __init__(self, state_dim: int = STATE_DIM, hidden: int = 128, dropout: float = 0.15):
+    Channels are 100% colour-invariant: valid mask, fg_grid, fg_target, wrong,
+    add_mask, del_mask, rec_mask, changed_so_far, and top1_added_target.
+    """
+    out = np.zeros((MAX_SPATIAL_PAIRS, SPATIAL_CHANNELS, SPATIAL_SIZE, SPATIAL_SIZE), dtype=np.uint8)
+    roles, _ = position_colour_roles(env, position)
+    top1_col = next((c for c, r in enumerate(roles) if r == 2), -1)
+    for idx, (scene, inp, target) in enumerate(zip(position, env.inputs, env.targets)):
+        if idx >= MAX_SPATIAL_PAIRS:
+            break
+        grid = scene.grid
+        bg = scene.background
+        h = min(grid.shape[0], SPATIAL_SIZE)
+        w = min(grid.shape[1], SPATIAL_SIZE)
+        g = grid[:h, :w]
+        i0 = inp[:h, :w]
+        t = target[:h, :w]
+        fg_g = g != bg
+        fg_t = t != bg
+        wrong = g != t
+        out[idx, 0, :h, :w] = 1
+        out[idx, 1, :h, :w] = fg_g
+        out[idx, 2, :h, :w] = fg_t
+        out[idx, 3, :h, :w] = wrong
+        out[idx, 4, :h, :w] = wrong & (~fg_g) & fg_t
+        out[idx, 5, :h, :w] = wrong & fg_g & (~fg_t)
+        out[idx, 6, :h, :w] = wrong & fg_g & fg_t
+        out[idx, 7, :h, :w] = g != i0
+        if top1_col >= 0:
+            out[idx, 8, :h, :w] = wrong & (t == top1_col)
+    return out
+
+
+class _SpatialEncoder(nn.Module):
+    """Lightweight 2-layer 2D CNN over `(B, P, 9, H, W)` structural diff maps."""
+
+    def __init__(self, out_dim: int = 128):
+        super().__init__()
+        self.conv1 = nn.Conv2d(SPATIAL_CHANNELS, 24, kernel_size=3, padding=1)
+        self.conv2 = nn.Conv2d(24, 32, kernel_size=3, padding=1)
+        self.proj = nn.Linear(32 * 4, out_dim)
+
+    def forward(self, spatial: torch.Tensor) -> torch.Tensor:
+        # spatial: (B, P, C, H, W)
+        b, p, c, h, w = spatial.shape
+        x = spatial.reshape(b * p, c, h, w)
+        valid = x[:, 0:1]  # (B*P, 1, H, W)
+        pair_has = (valid.sum(dim=(1, 2, 3)) > 0).view(b, p, 1).float()
+        z = F.silu(self.conv1(x)) * valid
+        z = F.silu(self.conv2(z)) * valid
+        denom = valid.sum(dim=(2, 3)).clamp_min(1.0)
+        avg_pool = z.sum(dim=(2, 3)) / denom
+        max_pool = (z + (1.0 - valid) * (-1e4)).amax(dim=(2, 3))
+        max_pool = torch.where(valid.sum(dim=(2, 3)) > 0, max_pool, torch.zeros_like(max_pool))
+        per_pair = torch.cat([avg_pool, max_pool], dim=-1).view(b, p, 64)
+        p_denom = pair_has.sum(dim=1).clamp_min(1.0)
+        mean_p = (per_pair * pair_has).sum(dim=1) / p_denom
+        max_p = (per_pair + (1.0 - pair_has) * (-1e4)).amax(dim=1)
+        max_p = torch.where(pair_has.sum(dim=1) > 0, max_p, torch.zeros_like(max_p))
+        return F.silu(self.proj(torch.cat([mean_p, max_p], dim=-1)))
+
+
+class ProgramPriorNet(nn.Module):
+    """Compact MLP (+ optional 2D CNN spatial encoder) predicting factored action
+    priors and value from `position_features` (and `position_spatial`)."""
+
+    def __init__(self, state_dim: int = STATE_DIM, hidden: int = 128, dropout: float = 0.15,
+                 use_spatial: bool = False):
         super().__init__()
         self.state_dim = state_dim
         self.hidden = hidden
+        self.use_spatial = use_spatial
         self.norm = nn.LayerNorm(state_dim)
         self.fc1 = nn.Linear(state_dim, hidden)
+        self.spatial_enc = _SpatialEncoder(hidden) if use_spatial else None
         self.fc2 = nn.Linear(hidden, hidden)
         self.drop = nn.Dropout(dropout)
         self.family_head = nn.Linear(hidden, len(FAMILIES))
@@ -338,8 +411,10 @@ class ProgramPriorNet(nn.Module):
         self.paint_role_head = nn.Linear(hidden, N_PAINT_ROLES)
         self.value_head = nn.Linear(hidden, 1)
 
-    def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
+    def forward(self, x: torch.Tensor, spatial: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
         h = F.silu(self.fc1(self.norm(x)))
+        if self.spatial_enc is not None and spatial is not None:
+            h = h + self.spatial_enc(spatial)
         h = h + self.drop(F.silu(self.fc2(h)))
         return {
             "family": self.family_head(h),
@@ -359,7 +434,8 @@ class ProgramPriorNet(nn.Module):
         was_training = self.training
         self.eval()
         feats = torch.from_numpy(position_features(env, position)).unsqueeze(0)
-        out = self.forward(feats)
+        sp = torch.from_numpy(position_spatial(env, position)).unsqueeze(0).float() if self.use_spatial else None
+        out = self.forward(feats, sp)
         if was_training:
             self.train()
 
@@ -398,6 +474,7 @@ def train_prior(
     weights: np.ndarray,
     values: np.ndarray,
     *,
+    spatial: Optional[np.ndarray] = None,
     val_mask: Optional[np.ndarray] = None,
     epochs: int = 35,
     batch_size: int = 256,
@@ -405,11 +482,13 @@ def train_prior(
     weight_decay: float = 1e-3,
     hidden: int = 128,
     seed: int = 0,
+    device: Optional[str] = None,
 ) -> Tuple[ProgramPriorNet, Dict[str, float]]:
     """Train `ProgramPriorNet` on harvested `(state_features, action_targets, weight, value)` samples.
 
-    `targets` has shape `(N, 6)`: `(family, direction, behind, level, first, second)` with `-1`
-    meaning ignore for that head. Returns `(best_net, metrics)`.
+    `targets` has shape `(N, 7)`: `(family, direction, behind, level, first, second, paint_role)` with `-1`
+    meaning ignore for that head. When `spatial` `(N, P, C, H, W)` is passed, enables the 2D CNN encoder
+    and uses CUDA automatically if available. Returns `(best_net_on_cpu, metrics)`.
     """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -423,20 +502,28 @@ def train_prior(
         train_idx = np.flatnonzero(~val_mask)
         val_idx = np.flatnonzero(val_mask)
 
+    use_spatial = spatial is not None
+    dev = torch.device(device if device is not None else ("cuda" if use_spatial and torch.cuda.is_available() else "cpu"))
+
     x_t = torch.from_numpy(np.asarray(features, dtype=np.float32))
     y_t = torch.from_numpy(np.asarray(targets, dtype=np.int64))
     w_t = torch.from_numpy(np.asarray(weights, dtype=np.float32))
     v_t = torch.from_numpy(np.asarray(values, dtype=np.float32))
+    sp_t = torch.from_numpy(np.asarray(spatial, dtype=np.uint8)) if use_spatial else None
 
-    net = ProgramPriorNet(state_dim=x_t.shape[1], hidden=hidden)
+    net = ProgramPriorNet(state_dim=x_t.shape[1], hidden=hidden, use_spatial=use_spatial).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=weight_decay)
 
     def batch_loss(idx: np.ndarray) -> Tuple[torch.Tensor, float]:
-        xb, yb, wb, vb = x_t[idx], y_t[idx], w_t[idx], v_t[idx]
-        out = net(xb)
+        xb = x_t[idx].to(dev)
+        yb = y_t[idx].to(dev)
+        wb = w_t[idx].to(dev)
+        vb = v_t[idx].to(dev)
+        sb = sp_t[idx].to(dev, dtype=torch.float32) if sp_t is not None else None
+        out = net(xb, sb)
         heads = ("family", "direction", "behind", "level", "first", "second", "paint_role")
         head_weights = (2.0, 0.7, 0.5, 0.8, 1.0, 0.8, 1.2)
-        policy_loss = x_t.new_tensor(0.0)
+        policy_loss = xb.new_tensor(0.0)
         for col, (name, hw) in enumerate(zip(heads, head_weights)):
             if col >= yb.shape[1]:
                 break
@@ -452,7 +539,20 @@ def train_prior(
             if fam_valid.any() else 0.0
         return loss, fam_acc
 
-    best_state = {k: v.detach().clone() for k, v in net.state_dict().items()}
+    def eval_split(idx: np.ndarray) -> Tuple[float, float]:
+        if len(idx) == 0:
+            return 0.0, 0.0
+        losses, accs, counts = [], [], []
+        for start in range(0, len(idx), batch_size):
+            sub = idx[start:start + batch_size]
+            lo, ac = batch_loss(sub)
+            losses.append(float(lo.item()) * len(sub))
+            accs.append(ac * len(sub))
+            counts.append(len(sub))
+        tot = max(sum(counts), 1)
+        return sum(losses) / tot, sum(accs) / tot
+
+    best_state = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
     best_val = float("inf")
     best_metrics = {"train_loss": 0.0, "val_loss": 0.0, "val_family_acc": 0.0}
 
@@ -470,21 +570,17 @@ def train_prior(
             tr_losses.append(float(loss.item()))
         net.eval()
         with torch.no_grad():
-            if len(val_idx):
-                vloss, vacc = batch_loss(val_idx)
-                v_scalar = float(vloss.item())
-            else:
-                vloss, vacc = batch_loss(train_idx)
-                v_scalar = float(vloss.item())
+            v_scalar, vacc = eval_split(val_idx if len(val_idx) else train_idx)
         if v_scalar < best_val:
             best_val = v_scalar
-            best_state = {k: v.detach().clone() for k, v in net.state_dict().items()}
+            best_state = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
             best_metrics = {
                 "train_loss": round(float(np.mean(tr_losses)), 4),
                 "val_loss": round(v_scalar, 4),
                 "val_family_acc": round(vacc, 4),
             }
 
+    net.cpu()
     net.load_state_dict(best_state)
     net.eval()
     return net, best_metrics
@@ -497,6 +593,7 @@ def save_prior(net: ProgramPriorNet, path: Path, metadata: Optional[dict] = None
         "state_dict": net.state_dict(),
         "state_dim": net.state_dim,
         "hidden": net.hidden,
+        "use_spatial": net.use_spatial,
         "families": FAMILIES,
         "levels": ALL_LEVELS,
         "selectors": SELECTOR_NAMES,
@@ -507,7 +604,11 @@ def save_prior(net: ProgramPriorNet, path: Path, metadata: Optional[dict] = None
 
 def load_prior(path: Path) -> ProgramPriorNet:
     payload = torch.load(Path(path), map_location="cpu", weights_only=False)
-    net = ProgramPriorNet(state_dim=payload["state_dim"], hidden=payload["hidden"])
+    net = ProgramPriorNet(
+        state_dim=payload["state_dim"],
+        hidden=payload["hidden"],
+        use_spatial=payload.get("use_spatial", False),
+    )
     net.load_state_dict(payload["state_dict"])
     net.eval()
     return net

@@ -161,6 +161,10 @@ def main():
     parser.add_argument("--max-usd", type=float, default=1.0)
     parser.add_argument("--workers", type=int, default=10)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--skip-answers", type=Path, default=None,
+                        help="optional source_answers JSON: skip tasks already answered by modules/program/rules")
+    parser.add_argument("--merge-into", type=Path, default=None,
+                        help="optional source_answers JSON: merge parsed LLM grids into its 'llm' dict after run")
     parser.add_argument("--report", action="store_true", help="only sum up what is in --out")
     args = parser.parse_args()
     if args.dataset == "ARC" and args.split == "evaluation":
@@ -170,6 +174,10 @@ def main():
         challenges, _ = load_split(args.split, args.dataset)
         difficulties = {name: None for name in challenges}
         names = list(challenges)[:args.limit or None]
+    if args.skip_answers and args.skip_answers.exists():
+        existing = json.loads(args.skip_answers.read_text())
+        covered = set(existing.get("modules", {})) | set(existing.get("program", {})) | set(existing.get("rules", {}))
+        names = [name for name in names if name not in covered]
     records = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
     if not args.report:
         done = {r["task"] for r in records}
@@ -188,6 +196,17 @@ def main():
                 out.flush()
                 print(f"{record['task']}: solved={record['solved']} {record['finish']} {record['reply_tokens']} tokens "
                       f"${record['usd']} {record['error'] or ''}", flush=True)
+    if args.merge_into:
+        from orchestration.llm_only import read_grid
+
+        sa = json.loads(args.merge_into.read_text()) if args.merge_into.exists() else {}
+        llm_dict = dict(sa.get("llm", {}))
+        for r in records:
+            grid = read_grid(r.get("reply") or "")
+            if grid is not None:
+                llm_dict[r["task"]] = grid.tolist()
+        sa["llm"] = llm_dict
+        args.merge_into.write_text(json.dumps(sa) + "\n")
     report(records, names, dataset=args.dataset)
 
 

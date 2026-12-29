@@ -52,6 +52,9 @@ class OrchestrationOptions:
     info_tools: bool = False             # the model may reply REQUEST: summary / search_hints before it answers
     max_info_requests: int = 1
     rl: bool = True                      # False: no RL job, and in a run over the agent registry no agent has the interactive module
+    rl_backend: str = "ppo"              # "ppo": per-task PPO (rl_job.default_rl_start_fn); "program": ProgramRLModule search
+    program_seconds: float = 15.0        # CPU budget when rl_backend == "program"
+    program_search: str = "two_phase"    # "beam" | "progressive" | "two_phase"
 
 
 @dataclass

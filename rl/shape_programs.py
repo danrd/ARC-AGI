@@ -37,7 +37,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from rl.program_env import ProgramEnv
-from rl.program_search import Found, answers, beam_search, progressive_beam_search
+from rl.program_search import Found, answers, beam_search, progressive_beam_search, two_phase_search
+from rl.search_hints import output_colours
 from symbolic.cell_features import background as background_of
 from symbolic.grid_transforms import TRANSFORMS, transformed
 from symbolic.selectors import REGION_LEVELS, SELECTOR_NAMES, SELECTORS, pieces_of
@@ -413,13 +414,117 @@ class ShapeFound:
     closeness: float = 0.0
     steps: int = 0
     seconds: float = 0.0
+    #: When set, the program runs on the raw input grid FIRST and this shape
+    #: transform (e.g. `crop_content`) is applied AFTER (`edit-then-crop`).
+    post_transform: Optional[str] = None
+    post_synonyms: List[str] = field(default_factory=list)
 
     @property
     def program(self) -> List[str]:
         parts = [] if self.transform in (None, "identity") else [self.transform]
         if self.found is not None:
             parts.extend(str(a) for a in self.found.program)
+        if self.post_transform is not None:
+            parts.append(self.post_transform)
         return parts
+
+
+#: Fast whole-grid crops checked after a 1-step edit on shrink tasks (`edit-then-crop`).
+_POST_CROPS: Tuple[str, ...] = (
+    "crop_content", "crop_largest", "crop_smallest", "crop_rarest_colour", "crop_commonest_colour",
+    "trim", "trim_2", "dedup_rows", "dedup_columns", "dedup_both",
+    "panel_or", "panel_and", "panel_xor", "panel_odd", "panel_most_fg", "panel_least_fg",
+)
+
+
+def _post_crop_match(
+    inputs: List[np.ndarray],
+    mid_grids: List[np.ndarray],
+    targets: List[np.ndarray],
+    test_mids: List[np.ndarray],
+) -> Optional[Tuple[str, List[str]]]:
+    """Return `(crop_name, synonyms)` if a fast crop maps every `mid_grid` exactly to its target
+    AND the edit actually changed the cropped result on at least one training pair."""
+    syns: List[str] = []
+    for name in _POST_CROPS:
+        ok = True
+        changed_crop = False
+        for inp, g, t in zip(inputs, mid_grids, targets):
+            out = apply_shape_transform(name, g)
+            if out is None or out.shape != t.shape or not np.array_equal(out, t):
+                ok = False
+                break
+            raw_out = apply_shape_transform(name, inp)
+            if raw_out is None or raw_out.shape != out.shape or not np.array_equal(raw_out, out):
+                changed_crop = True
+        if ok and changed_crop and all(apply_shape_transform(name, tm) is not None for tm in test_mids):
+            syns.append(name)
+    if syns:
+        return syns[0], syns
+    return None
+
+
+def _search_edit_then_crop(
+    pairs: List[Tuple[np.ndarray, np.ndarray]],
+    test_inputs: List[np.ndarray],
+    seconds: float,
+    began: float,
+    regions: bool = True,
+) -> Optional[ShapeFound]:
+    """Try a curated 1-step edit on the full input grids (erase, recolor, region fill,
+    turns, shifts) followed by an exact crop matching every training target."""
+    if seconds <= 0.1:
+        return None
+    inputs = [inp for inp, _ in pairs]
+    targets = [out for _, out in pairs]
+    out_cols = output_colours(*targets)
+    names = ["erase", "flipud", "fliplr", "rotate90", "shift_clip_N", "shift_clip_S", "shift_clip_E", "shift_clip_W"]
+    names += [f"{c}_recolor" for c in out_cols]
+    names += [f"{c}_stroke_inside_behind" for c in out_cols]
+    names += [f"{c}_stroke_box_behind" for c in out_cols]
+    names += [f"{c}_stroke_halo8_behind" for c in out_cols]
+    env = ProgramEnv([(inp, inp) for inp in inputs], test_inputs=test_inputs, names=names,
+                     max_steps=1, regions=regions, copies=False, reuse=True)
+    start = env.start()
+    steps = 0
+    for action in env.choices(start):
+        if time.process_time() - began >= seconds:
+            break
+        steps += 1
+        after = env.apply(start, action)
+        if after is None:
+            continue
+        mid_grids = [sc.grid for sc in after]
+        # Skip no-op edits (already checked by pre-transform).
+        if all(np.array_equal(m, inp) for m, inp in zip(mid_grids, inputs)):
+            continue
+        test_mids = []
+        valid_test = True
+        for tin in test_inputs:
+            tm = env.run([action], tin)
+            if tm is None:
+                valid_test = False
+                break
+            test_mids.append(tm)
+        if not valid_test:
+            continue
+        matched = _post_crop_match(inputs, mid_grids, targets, test_mids)
+        if matched is not None:
+            crop_name, crop_syns = matched
+            return ShapeFound(
+                solved=True,
+                transform="identity",
+                synonyms=["identity"],
+                found=Found(solved=True, path=[(start, action)], closeness=1.0, steps=steps,
+                            seconds=time.process_time() - began),
+                env=env,
+                closeness=1.0,
+                steps=steps,
+                seconds=time.process_time() - began,
+                post_transform=crop_name,
+                post_synonyms=crop_syns,
+            )
+    return None
 
 
 def search_shape_program(
@@ -451,6 +556,8 @@ def search_shape_program(
     def run_env(env: ProgramEnv, budget_s: float) -> Found:
         if search_kind == "progressive":
             return progressive_beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+        if search_kind == "two_phase":
+            return two_phase_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
         return beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
 
     if all(i.shape == o.shape for i, o in norm_pairs):
@@ -468,8 +575,14 @@ def search_shape_program(
             seconds=time.process_time() - began,
         )
 
+    is_shrink = all(o.shape[0] <= i.shape[0] and o.shape[1] <= i.shape[1] for i, o in norm_pairs)
     candidates = reachable_shape_candidates(norm_pairs, norm_tests)
     if not candidates:
+        if is_shrink:
+            etc = _search_edit_then_crop(norm_pairs, norm_tests, seconds=min(seconds, 3.0),
+                                         began=began, regions=regions)
+            if etc is not None:
+                return etc
         return ShapeFound(seconds=time.process_time() - began)
 
     # 0-step exact match: pure shape transform closes every training pair.
@@ -488,6 +601,8 @@ def search_shape_program(
             seconds=time.process_time() - began,
         )
 
+    # Reserve a small slice for edit-then-crop on shrink tasks if pre-transforms don't close.
+    pre_budget = seconds * 0.8 if is_shrink else seconds
     selected = candidates[:max_candidates]
     raw_weights = [0.45, 0.25, 0.15, 0.15][:len(selected)]
     if len(selected) > len(raw_weights):
@@ -498,10 +613,10 @@ def search_shape_program(
     best = ShapeFound(seconds=0.0)
     total_steps = 0
     for cand, share in zip(selected, shares):
-        remaining = seconds - (time.process_time() - began)
+        remaining = pre_budget - (time.process_time() - began)
         if remaining <= 0.05:
             break
-        budget_s = min(remaining, max(seconds * share, 0.25))
+        budget_s = min(remaining, max(pre_budget * share, 0.25))
         env = ProgramEnv(cand.pairs, test_inputs=cand.test_inputs, max_steps=max_steps,
                          regions=regions, copies=copies, reuse=reuse)
         found = run_env(env, budget_s)
@@ -530,6 +645,13 @@ def search_shape_program(
                 steps=total_steps,
                 seconds=time.process_time() - began,
             )
+    if is_shrink:
+        etc_rem = seconds - (time.process_time() - began)
+        if etc_rem > 0.1:
+            etc = _search_edit_then_crop(norm_pairs, norm_tests, seconds=seconds, began=began, regions=regions)
+            if etc is not None:
+                etc.steps += total_steps
+                return etc
     best.steps = total_steps
     best.seconds = time.process_time() - began
     return best
@@ -540,6 +662,23 @@ def shape_answers(result: ShapeFound, grid, limit: int = 200, max_shape_synonyms
     and `ProgramEnv` selector synonyms."""
     if not result.solved or result.transform is None or result.found is None or result.env is None:
         return []
+    if result.post_transform is not None:
+        post_syns = (result.post_synonyms or [result.post_transform])[:max_shape_synonyms]
+        said: Counter = Counter()
+        grids: Dict[tuple, np.ndarray] = {}
+        path_syns = [result.env.synonyms(*step) for step in result.found.path]
+        per_post = max(1, limit // max(len(post_syns), 1))
+        for program in itertools.islice(itertools.product(*path_syns), per_post):
+            mid = result.env.run(program, grid)
+            if mid is None:
+                continue
+            for pname in post_syns:
+                after = apply_shape_transform(pname, mid)
+                if after is not None:
+                    key = (after.shape, after.tobytes())
+                    said[key] += 1
+                    grids[key] = after
+        return [grids[key] for key, _ in said.most_common()]
     if result.transform == "identity":
         return answers(result.env, result.found.path, grid, limit=limit)
     syns = (result.synonyms or [result.transform])[:max_shape_synonyms]

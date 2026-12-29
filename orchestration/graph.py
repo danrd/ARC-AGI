@@ -100,6 +100,7 @@ class AgentState(TypedDict, total=False):
     rl_handle: Optional[RLJobHandle]
     rl_solution: Optional[Any]
     rl_status: Optional[str]               # None (not resolved yet) | 'ok' | 'error'
+    rl_verified: bool
     rl_wait_used: bool
 
     agent_name: str                        # who is running: its role text is what makes one agent's prompt differ from another's
@@ -248,7 +249,7 @@ def _dispatch_parallel_node(state: AgentState) -> Dict[str, Any]:
         solution=solution, status="ERROR" if "error" in module_results else "PENDING",
     )
     return {
-        "rl_handle": rl_handle, "rl_solution": None, "rl_status": None, "rl_wait_used": False,
+        "rl_handle": rl_handle, "rl_solution": None, "rl_status": None, "rl_verified": False, "rl_wait_used": False,
         "iteration": iteration, "solution": solution, "module_results": module_results,
         "last_dispatch": "llm", "history": [record],
     }
@@ -278,7 +279,11 @@ def _poll_rl(state: AgentState) -> Dict[str, Any]:
     result = handle.poll()
     if result is None:
         return {}
-    return {"rl_solution": result.get("solution"), "rl_status": result.get("status")}
+    return {
+        "rl_solution": result.get("solution"),
+        "rl_status": result.get("status"),
+        "rl_verified": bool(result.get("rl_verified", False)),
+    }
 
 
 def _decide_after_llm_node(state: AgentState) -> Dict[str, Any]:
@@ -320,6 +325,7 @@ def _wait_for_rl_node(state: AgentState) -> Dict[str, Any]:
     if result is not None:
         update["rl_solution"] = result.get("solution")
         update["rl_status"] = result.get("status")
+        update["rl_verified"] = bool(result.get("rl_verified", False))
         record = InteractionRecord(iteration=state.get("iteration", 0), level="rl",
                                     name="rl", solution=str(result.get("solution")),
                                     status="PENDING" if result.get("status") == "ok" else "ERROR")

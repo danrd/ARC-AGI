@@ -50,7 +50,7 @@ nothing.
 | you want | start at |
 | --- | --- |
 | run the whole pipeline on one task | `orchestration/__main__.py`, `orchestration/graph.py`; with the order of trust below, `orchestration/hierarchy.py:solve_with_hierarchy` |
-| who is believed when the sources disagree | `orchestration/hierarchy.py`: symbolic (checked against the training pairs), then RL (closed every training pair - `rl/rl_module.py`) and the model, each only if a second model agrees (`subsymbolic/answer_check.py:LlmVerifier`) |
+| who is believed when the sources disagree | `orchestration/hierarchy.py`: symbolic (checked against the training pairs), then RL (`rl/rl_module.py`: `ProgramRLModule` accepted directly when one shared program closes every training pair, `RLModule` PPO checked by a second model) and the model, only if a second model agrees (`subsymbolic/answer_check.py:LlmVerifier`) |
 | how a grid becomes objects | `symbolic/objects_analysis.py` (`GridObject`, the component retrieval) |
 | the shortest rule for a cell that reproduces every pair | `symbolic/rule_search.py:search` over the features of `symbolic/cell_features.py`; behind one whole-grid transformation, `symbolic/transformed_rules.py` and `symbolic/grid_transforms.py:TRANSFORMS` |
 | a symbolic answer checked before it is believed | `symbolic/symbolic_module.py:checked_solve` (each training pair held out in turn) |
@@ -59,7 +59,7 @@ nothing.
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
-| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`) and copies of one object at another (`rl/copies.py`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`, `progressive_beam_search`), extended to shape-changing tasks by `rl/shape_programs.py` (`search_shape_program`), guided by `rl/program_policy.py` (`ProgramPriorNet`, trained by `scripts/train_program_prior.py`) |
+| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`) and copies of one object at another (`rl/copies.py`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`, `progressive_beam_search`, `two_phase_search`), extended to shape-changing tasks by `rl/shape_programs.py` (`search_shape_program`), guided by `rl/program_policy.py` (`ProgramPriorNet` with optional 2D CNN spatial encoder, trained by `scripts/train_program_prior.py`) |
 | the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
@@ -255,7 +255,7 @@ graph TD
   symbolic["symbolic (17)"]
   tests["tests (113)"]
   utils["utils (3)"]
-  tests -->|135| rl
+  tests -->|137| rl
   tests -->|48| subsymbolic
   tests -->|47| symbolic
   tests -->|44| orchestration
@@ -267,8 +267,8 @@ graph TD
   rl -->|14| data
   scripts -->|13| data
   scripts -->|10| symbolic
+  orchestration -->|8| rl
   scripts -->|8| subsymbolic
-  orchestration -->|7| rl
   orchestration -->|7| symbolic
   orchestration -->|5| data
   scripts -->|5| orchestration
@@ -318,7 +318,7 @@ graph TD
 | `rl.action_structure` | 9 |
 | `rl.arc_env` | 15 |
 | `rl.arc_hp_search` | 1 |
-| `rl.arc_task` | 46 |
+| `rl.arc_task` | 47 |
 | `rl.arc_transformators` | 6 |
 | `rl.arc_world` | 5 |
 | `rl.callbacks` | 3 |
@@ -331,12 +331,12 @@ graph TD
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
 | `rl.program_env` | 13 |
-| `rl.program_policy` | 5 |
+| `rl.program_policy` | 6 |
 | `rl.program_search` | 10 |
-| `rl.rl_job` | 6 |
-| `rl.rl_module` | 6 |
-| `rl.search_hints` | 19 |
-| `rl.shape_programs` | 3 |
+| `rl.rl_job` | 7 |
+| `rl.rl_module` | 7 |
+| `rl.search_hints` | 20 |
+| `rl.shape_programs` | 4 |
 | `rl.strokes` | 4 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |

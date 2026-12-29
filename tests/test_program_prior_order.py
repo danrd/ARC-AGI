@@ -4,7 +4,15 @@ import pytest
 
 from rl.program_env import ProgramEnv
 from rl.program_policy import FAMILIES, NodePrior
-from rl.program_search import NameRecord, _by_prior, beam_search, family_of, mcts_search, progressive_beam_search
+from rl.program_search import (
+    NameRecord,
+    _by_prior,
+    beam_search,
+    family_of,
+    mcts_search,
+    progressive_beam_search,
+    two_phase_search,
+)
 from symbolic.selectors import LEVELS, SELECTOR_NAMES
 
 A = np.array([[0, 0, 0, 0, 0], [0, 2, 2, 0, 0], [0, 0, 0, 0, 3], [0, 0, 0, 0, 3], [0, 4, 0, 0, 0]])
@@ -158,3 +166,22 @@ def test_progressive_beam_solves_and_is_deterministic():
         env, steps=500, prior_fn=lambda e, p: prior_for("flipud"), rng=np.random.default_rng(2),
     )
     assert first.solved and first.program == second.program and first.steps == second.steps
+
+
+def test_two_phase_search_solves_short_and_falls_back_to_progressive():
+    env = env_of(max_steps=3, reuse=True)
+    found = two_phase_search(
+        env, steps=400, prior_fn=lambda e, p: prior_for("flipud"), rng=np.random.default_rng(0),
+    )
+    assert found.solved and len(found.program) == 1
+    # Unsolvable target forces Phase 1 -> Phase 2 transition within step budget.
+    hard = env_of(max_steps=4, reuse=True)
+    hard.targets = [np.full_like(t, 9) for t in hard.targets]
+    seen_depths = set()
+    root_key = tuple(s.grid.tobytes() for s in hard.start())
+    res = two_phase_search(
+        hard, steps=300, beam_fraction=0.3, prog_max_depth=3, prog_schedule=(40, 120),
+        prior_fn=lambda e, p: prior_for("recolor"), rng=np.random.default_rng(0),
+        on_step=lambda pos, act, b, a: seen_depths.add(tuple(s.grid.tobytes() for s in pos) == root_key),
+    )
+    assert res.steps == 300 and seen_depths == {True, False}

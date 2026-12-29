@@ -28,6 +28,7 @@ went: the symbolic solvers, the model, the second model, the decision, the wait 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 
@@ -227,6 +228,11 @@ def assemble(options: OrchestrationOptions, module, verify: Callable[[Any, np.nd
 
     if not options.rl:
         rl_start_fn = no_rl
+    elif options.rl_backend == "program" and rl_start_fn is default_rl_start_fn:
+        from rl.rl_job import program_rl_start_fn
+
+        rl_start_fn = partial(program_rl_start_fn, seconds=options.program_seconds,
+                              search_kind=options.program_search)
     return Orchestration(options=options, module_dispatch_fn=dispatch, agent_decision_fn=decision,
                          coordinator_fn=coordinator, rl_start_fn=timed_rl_start(rl_start_fn, tracer),
                          tracer=tracer, module=solver, verify=verdict, agent_factory=agent_factory)

@@ -15,6 +15,7 @@ from rl.program_policy import (
     load_prior,
     position_colour_roles,
     position_features,
+    position_spatial,
     save_prior,
     train_prior,
 )
@@ -97,3 +98,26 @@ def test_prior_net_trains_saves_loads_and_guides_mcts(tmp_path):
         on_step=lambda pos, act, b, a: steps_seen.append((act, b, a)),
     )
     assert found.solved and found.steps <= 5 and len(steps_seen) == found.steps
+
+
+def test_spatial_cnn_prior_trains_saves_loads_and_predicts(tmp_path):
+    env = make_env(Action("red_recolor", 1, "largest"))
+    feats = position_features(env, env.start())
+    sp = position_spatial(env, env.start())
+    assert sp.dtype == np.uint8 and sp.ndim == 4
+    roles, _ = position_colour_roles(env, env.start())
+    target = action_targets(Action("red_recolor", 1, "largest"), roles)
+    x = np.repeat(feats[None, :], 24, axis=0)
+    s = np.repeat(sp[None, ...], 24, axis=0)
+    y = np.repeat(np.array(target, dtype=np.int64)[None, :], 24, axis=0)
+    w = np.ones(24, dtype=np.float32)
+    v = np.ones(24, dtype=np.float32)
+
+    net, metrics = train_prior(x, y, w, v, spatial=s, epochs=15, batch_size=12, lr=5e-3, seed=0, device="cpu")
+    assert net.use_spatial and metrics["val_family_acc"] == 1.0
+    ckpt = tmp_path / "spatial_prior.pt"
+    save_prior(net, ckpt)
+    loaded = load_prior(ckpt)
+    assert loaded.use_spatial
+    prior = loaded.predict(env, env.start(), floor=0.01)
+    assert max(prior.family, key=prior.family.get) == "recolor"

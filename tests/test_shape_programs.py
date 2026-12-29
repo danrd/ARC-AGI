@@ -105,3 +105,36 @@ def test_same_shape_delegates_to_identity():
     assert res.solved and res.transform == "identity"
     guesses = shape_answers(res, a)
     assert guesses and np.array_equal(guesses[0], b)
+
+
+def test_edit_then_crop_erases_distractor_then_crops_content():
+    # A 1-cell distractor sits between two kept objects, AND shifting an object
+    # changes the resulting cropped shape so no pre-transform can match the output shape.
+    p1_in = grid(
+        "000000",
+        "110000",
+        "100000",
+        "000000",
+        "000000",
+    )
+    # shift_clip_W clips column 0 of the L-shape -> width shrinks from 2 to 1, then crop_content -> 1x1!
+    p1_out = grid("1")
+    p2_in = grid(
+        "000000",
+        "222000",
+        "202000",
+        "000000",
+    )
+    # shift_clip_W clips col 0 -> [[2,2],[0,2]] -> crop_content is 2x2!
+    p2_out = grid("22", "02")
+    test_in = grid(
+        "00000",
+        "33300",
+        "33000",
+        "00000",
+    )
+    expected = grid("33", "30")
+    res = search_shape_program([(p1_in, p1_out), (p2_in, p2_out)], test_inputs=[test_in], seconds=3.0)
+    assert res.solved and res.post_transform is not None
+    guesses = shape_answers(res, test_in)
+    assert guesses and np.array_equal(guesses[0], expected)

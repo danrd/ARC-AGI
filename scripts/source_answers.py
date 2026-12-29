@@ -201,7 +201,7 @@ def main():
     parser.add_argument("--add-program", action="store_true",
                         help="recompute only the RL `program` source and merge into --answers")
     parser.add_argument("--program-seconds", type=float, default=15.0)
-    parser.add_argument("--program-search", choices=("beam", "progressive"), default="beam")
+    parser.add_argument("--program-search", choices=("beam", "progressive", "two_phase"), default="two_phase")
     parser.add_argument("--llm-jsonl", default=None, help="optional llm_hosted/llm_only JSONL for the `llm` source")
     parser.add_argument("--score-only", action="store_true")
     parser.add_argument("--workers", type=int, default=4)

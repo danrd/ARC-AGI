@@ -29,6 +29,7 @@ This module bridges that gap cleanly without altering `ProgramEnv` or
 from __future__ import annotations
 
 import itertools
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -39,10 +40,13 @@ import numpy as np
 from rl.program_env import ProgramEnv
 from rl.program_search import (
     Found,
+    action_mdl,
     answers,
     beam_search,
     best_first_search,
+    program_mdl,
     progressive_beam_search,
+    selector_mdl,
     simplify_program,
     two_phase_search,
 )
@@ -258,6 +262,18 @@ def apply_shape_transform(name: str, grid) -> Optional[np.ndarray]:
     return None
 
 
+def shape_transform_mdl(name: Optional[str]) -> float:
+    """MDL cost of a shape pre/post-transform (lower = more general)."""
+    if name is None or name == "identity":
+        return 0.0
+    if not name.startswith("crop_"):
+        return 0.5
+    parts = name.split(":", 2)
+    if len(parts) == 3:
+        return 0.75 + selector_mdl(parts[2])
+    return 0.5
+
+
 def _priority_of(name: str) -> int:
     """Simplicity tier for tie-breaking synonyms: whole-grid < bbox/region < inner < mask."""
     if not name.startswith("crop_"):
@@ -399,7 +415,7 @@ def reachable_shape_candidates(
 
     candidates = []
     for syns, tr_grids, te_grids, match in grouped.values():
-        syns.sort(key=lambda n: (_priority_of(n), n))
+        syns.sort(key=lambda n: (shape_transform_mdl(n), _priority_of(n), n))
         candidates.append(ShapeCandidate(
             name=syns[0],
             synonyms=syns,
@@ -407,7 +423,7 @@ def reachable_shape_candidates(
             test_inputs=te_grids,
             initial_match=match,
         ))
-    candidates.sort(key=lambda c: (-c.initial_match, _priority_of(c.name), -len(c.synonyms), c.name))
+    candidates.sort(key=lambda c: (-c.initial_match, shape_transform_mdl(c.name), _priority_of(c.name), -len(c.synonyms), c.name))
     return candidates
 
 
@@ -426,6 +442,13 @@ class ShapeFound:
     #: transform (e.g. `crop_content`) is applied AFTER (`edit-then-crop`).
     post_transform: Optional[str] = None
     post_synonyms: List[str] = field(default_factory=list)
+
+    @property
+    def mdl(self) -> float:
+        base = shape_transform_mdl(self.transform) + shape_transform_mdl(self.post_transform)
+        if self.found is not None and self.found.path:
+            base += program_mdl(self.found.path)
+        return round(base, 4)
 
     @property
     def program(self) -> List[str]:
@@ -671,48 +694,71 @@ def search_shape_program(
     return best
 
 
-def shape_answers(result: ShapeFound, grid, limit: int = 200, max_shape_synonyms: int = 16) -> List[np.ndarray]:
-    """Predict test grid(s) from a `ShapeFound` by voting across shape-transform synonyms
-    and `ProgramEnv` selector synonyms."""
+def shape_answers(
+    result: ShapeFound,
+    grid,
+    limit: int = 200,
+    max_shape_synonyms: int = 16,
+    mdl_beta: float = 1.0,
+) -> List[np.ndarray]:
+    """Predict test grid(s) from a `ShapeFound` by Solomonoff / MDL-weighted voting
+    across shape-transform synonyms and `ProgramEnv` selector synonyms."""
     if not result.solved or result.transform is None or result.found is None or result.env is None:
         return []
     if result.post_transform is not None:
-        post_syns = (result.post_synonyms or [result.post_transform])[:max_shape_synonyms]
-        said: Counter = Counter()
+        post_syns = sorted(
+            (result.post_synonyms or [result.post_transform]),
+            key=lambda n: (shape_transform_mdl(n), _priority_of(n), n),
+        )[:max_shape_synonyms]
+        said: Dict[tuple, float] = {}
         grids: Dict[tuple, np.ndarray] = {}
-        path_syns = [result.env.synonyms(*step) for step in result.found.path]
+        path_syns = [
+            sorted(result.env.synonyms(*step), key=lambda act: (action_mdl(act), act != step[1]))
+            for step in result.found.path
+        ]
         per_post = max(1, limit // max(len(post_syns), 1))
         for program in itertools.islice(itertools.product(*path_syns), per_post):
             mid = result.env.run(program, grid)
             if mid is None:
                 continue
+            p_mdl = program_mdl(program)
             for pname in post_syns:
                 after = apply_shape_transform(pname, mid)
                 if after is not None:
                     key = (after.shape, after.tobytes())
-                    said[key] += 1
+                    w = math.exp(-mdl_beta * (p_mdl + shape_transform_mdl(pname))) if mdl_beta > 0.0 else 1.0
+                    said[key] = said.get(key, 0.0) + w
                     grids[key] = after
-        return [grids[key] for key, _ in said.most_common()]
+        return [grids[key] for key, _ in sorted(said.items(), key=lambda item: -item[1])]
     if result.transform == "identity":
-        return answers(result.env, result.found.path, grid, limit=limit)
-    syns = (result.synonyms or [result.transform])[:max_shape_synonyms]
-    said: Counter = Counter()
+        return answers(result.env, result.found.path, grid, limit=limit, mdl_beta=mdl_beta)
+    syns = sorted(
+        (result.synonyms or [result.transform]),
+        key=lambda n: (shape_transform_mdl(n), _priority_of(n), n),
+    )[:max_shape_synonyms]
+    said: Dict[tuple, float] = {}
     grids: Dict[tuple, np.ndarray] = {}
     per_syn = max(1, limit // max(len(syns), 1))
+    path_syns = [
+        sorted(result.env.synonyms(*step), key=lambda act: (action_mdl(act), act != step[1]))
+        for step in result.found.path
+    ] if result.found.path else []
     for t_name in syns:
         pre = apply_shape_transform(t_name, grid)
         if pre is None:
             continue
+        t_mdl = shape_transform_mdl(t_name)
         if not result.found.path:
             key = (pre.shape, pre.tobytes())
-            said[key] += 1
+            w = math.exp(-mdl_beta * t_mdl) if mdl_beta > 0.0 else 1.0
+            said[key] = said.get(key, 0.0) + w
             grids[key] = pre
             continue
-        path_syns = [result.env.synonyms(*step) for step in result.found.path]
         for program in itertools.islice(itertools.product(*path_syns), per_syn):
             after = result.env.run(program, pre)
             if after is not None:
                 key = (after.shape, after.tobytes())
-                said[key] += 1
+                w = math.exp(-mdl_beta * (t_mdl + program_mdl(program))) if mdl_beta > 0.0 else 1.0
+                said[key] = said.get(key, 0.0) + w
                 grids[key] = after
-    return [grids[key] for key, _ in said.most_common()]
+    return [grids[key] for key, _ in sorted(said.items(), key=lambda item: -item[1])]

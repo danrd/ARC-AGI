@@ -219,6 +219,24 @@ class Scene:
         #: What transforms have done to this grid, see ProgramEnv._reused.
         self.changes: Dict[tuple, Optional[Change]] = {}
         self._absent: Optional[List[int]] = None
+        self._bytes: Optional[bytes] = None
+        self._coords_idx: Dict[Tuple[Level, int], Tuple[np.ndarray, np.ndarray]] = {}
+
+    @property
+    def grid_bytes(self) -> bytes:
+        if self._bytes is None:
+            self._bytes = self.grid.tobytes()
+        return self._bytes
+
+    def piece_idx(self, level: Level, index: int) -> Tuple[np.ndarray, np.ndarray]:
+        """Cached `(rows, cols)` numpy index arrays for `pieces(level)[index].coords`."""
+        key = (level, index)
+        idx = self._coords_idx.get(key)
+        if idx is None:
+            arr = np.asarray(self.pieces(level)[index].coords, dtype=np.intp)
+            idx = (arr[:, 0], arr[:, 1])
+            self._coords_idx[key] = idx
+        return idx
 
     @property
     def areas(self) -> Areas:
@@ -262,7 +280,7 @@ Position = Tuple[Scene, ...]
 def position_key(position: Position):
     """What makes two positions the same: the grids. Objects are cut from
     the grid again at every step, so nothing else is carried along."""
-    return tuple(scene.grid.tobytes() for scene in position)
+    return tuple(scene.grid_bytes for scene in position)
 
 
 class ProgramEnv(gymnasium.Env):
@@ -404,7 +422,7 @@ class ProgramEnv(gymnasium.Env):
         if not self.reuse:
             return position
         return tuple(self._scenes.setdefault((scene.background, scene.grid.shape, scene.grid.dtype.char,
-                                              scene.grid.tobytes()), scene) for scene in position)
+                                              scene.grid_bytes), scene) for scene in position)
 
     def apply_to(self, scene: Scene, action: Action) -> Optional[np.ndarray]:
         """One step on one grid, None if the action names nothing there."""
@@ -419,23 +437,22 @@ class ProgramEnv(gymnasium.Env):
             masks = scene.areas.of(stroke.shape, action.level, first, pieces)
             return paint(scene.grid, stroke, [pieces[i] for i in first], masks, scene.background)
         if action.name == "erase":
-            pieces = scene.pieces(action.level)
             after = scene.grid.copy()
             for i in first:
-                after[tuple(zip(*pieces[i].coords))] = scene.background
+                after[scene.piece_idx(action.level, i)] = scene.background
             return after
         if action.name in SHIFT_CLIP_STEPS:
             dr, dc = SHIFT_CLIP_STEPS[action.name]
-            pieces = scene.pieces(action.level)
             h, w = scene.grid.shape
             after = scene.grid.copy()
-            for i in first:
-                after[tuple(zip(*pieces[i].coords))] = scene.background
-            for i in first:
-                for r, c in pieces[i].coords:
-                    nr, nc = r + dr, c + dc
-                    if 0 <= nr < h and 0 <= nc < w:
-                        after[nr, nc] = scene.grid[r, c]
+            idxs = [scene.piece_idx(action.level, i) for i in first]
+            for rows, cols in idxs:
+                after[rows, cols] = scene.background
+            for rows, cols in idxs:
+                nr, nc = rows + dr, cols + dc
+                valid = (nr >= 0) & (nr < h) & (nc >= 0) & (nc < w)
+                if valid.any():
+                    after[nr[valid], nc[valid]] = scene.grid[rows[valid], cols[valid]]
             return after
         if action.name in self._relational:
             return self._apply_relational(scene, action, first)
@@ -475,7 +492,7 @@ class ProgramEnv(gymnasium.Env):
                     elif abs(d - best_d) <= 1e-9 and dst.main_colour != best_col:
                         tied = True
                 if best_col is not None and not tied:
-                    after[tuple(zip(*src.coords))] = best_col
+                    after[scene.piece_idx(action.level, i)] = best_col
                     changed = True
         elif action.name == "recolor_by_shape_match":
             by_shape: Dict[tuple, set] = {}
@@ -485,7 +502,7 @@ class ProgramEnv(gymnasium.Env):
                 src = pieces[i]
                 partners = {col for j, col in by_shape.get(src.shape, ()) if j != i}
                 if len(partners) == 1:
-                    after[tuple(zip(*src.coords))] = next(iter(partners))
+                    after[scene.piece_idx(action.level, i)] = next(iter(partners))
                     changed = True
         return after if changed else None
 
@@ -558,8 +575,9 @@ class ProgramEnv(gymnasium.Env):
         if not picked:
             return None
         grid = scene.grid.copy()
+        colour = self._fills[action.name]
         for i in picked:
-            grid[tuple(zip(*scene.pieces(action.level)[i].coords))] = self._fills[action.name]
+            grid[scene.piece_idx(action.level, i)] = colour
         return grid
 
     def _transformed(self, scene, name: str, level: int, slots) -> np.ndarray:

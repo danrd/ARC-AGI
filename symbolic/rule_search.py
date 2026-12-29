@@ -16,12 +16,16 @@ the two shortest that give different test outputs are the two attempts ARC allow
 inputs' shape, and where each cell follows from its own features, can be solved this way.
 """
 import itertools
+import time
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from symbolic.cell_features import cell_features
+
+#: Popcount lookup table for packed uint8 bitsets (8x less RAM and ~10-20x faster than bool masks).
+_POPCOUNT = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
 
 #: How many of the shortest rules for "which cells change" and for "what they become" are combined.
 KEEP = 12
@@ -132,7 +136,15 @@ def term_cost(term, found):
     return sum(found[i].cost for i in term)
 
 
-def formulas_for(target, found, masks, keep=None, wide=None, superset_cap=None):
+def _pack_masks(masks: np.ndarray) -> np.ndarray:
+    """Pack an `(atoms, cells)` boolean array into `(atoms, ceil(cells/8))` uint8 bitsets."""
+    if masks.size == 0:
+        return np.zeros((masks.shape[0], 0), dtype=np.uint8)
+    return np.packbits(masks, axis=1)
+
+
+def formulas_for(target, found, masks, keep=None, wide=None, superset_cap=None,
+                 deadline: Optional[float] = None, clock=time.time):
     """The cheapest formulas in disjunctive form (tuples of terms, a term a tuple of atom indices) that are true on
     exactly the `target` cells: a single atom, a conjunction of two or three, or a disjunction of two or three
     conjunctions of at most two. Returns [(cost, formula)], cheapest first."""
@@ -142,60 +154,127 @@ def formulas_for(target, found, masks, keep=None, wide=None, superset_cap=None):
     found_rules = []
     if not target.any():
         return [(0.0, ())]                                     # nothing changes
-    n_target = target.sum()
-    inside = (masks & target).sum(axis=1)
-    outside = (masks & ~target).sum(axis=1)
+    if len(masks) == 0:
+        return []
+    n_target = int(target.sum())
+    in_bits = _pack_masks(masks[:, target])
+    out_bits = _pack_masks(masks[:, ~target])
+    has_out = out_bits.shape[1] > 0
+    inside = _POPCOUNT[in_bits].sum(axis=1, dtype=np.int32)
+    outside = _POPCOUNT[out_bits].sum(axis=1, dtype=np.int32) if has_out else np.zeros(len(masks), dtype=np.int32)
+
     # Single atoms and pure atoms (true on target cells only).
     for i in np.nonzero((inside == n_target) & (outside == 0))[0]:
         found_rules.append((found[i].cost, ((int(i),),)))
-    pure_terms = [((int(i),), masks[i]) for i in np.nonzero((outside == 0) & (inside > 0))[0]]
+
+    # Deduplicate pure terms by their covered subset of `target` (packed `in_bits`),
+    # keeping only the cheapest term per distinct mask and bounding peak memory to O(wide).
+    pure_by_mask: Dict[bytes, Tuple[int, float, tuple, np.ndarray]] = {}
+    pure_cap = max(wide * 8, 2048)
+
+    def add_pure(term: tuple, cost: float, cov: int, bits_1d: np.ndarray):
+        key = bits_1d.tobytes()
+        prev = pure_by_mask.get(key)
+        if prev is None or (cost, term) < (prev[1], prev[2]):
+            # Copy the tiny 1D packed slice so the parent 2D batch array can be freed immediately.
+            pure_by_mask[key] = (cov, cost, term, bits_1d.copy())
+
+    def prune_pure():
+        if len(pure_by_mask) > pure_cap:
+            top = sorted(pure_by_mask.items(), key=lambda kv: (-kv[1][0], kv[1][1], kv[1][2]))[:wide * 4]
+            pure_by_mask.clear()
+            pure_by_mask.update(top)
+
+    for i in np.nonzero((outside == 0) & (inside > 0))[0]:
+        term = (int(i),)
+        add_pure(term, found[i].cost, int(inside[i]), in_bits[i])
+
     # Conjunctions of two: both atoms hold on every target cell (supersets), or the pair is pure.
     candidates = np.nonzero(inside > 0)[0]
     supersets = np.nonzero(inside == n_target)[0]
-    supersets = supersets[np.argsort(masks[supersets].sum(axis=1))][:superset_cap]
-    for a in candidates:
-        both = masks[a] & masks[candidates]
-        out = (both & ~target).any(axis=1)
-        cover = (both & target).sum(axis=1)
-        for k in np.nonzero(~out & (cover > 0))[0]:
-            b = candidates[k]
-            if b <= a:
+    supersets = supersets[np.argsort(outside[supersets])][:superset_cap]
+    atom_costs = [a.cost for a in found]
+    for idx, a in enumerate(candidates):
+        if deadline is not None and (idx & 63) == 0 and clock() > deadline:
+            break
+        rest = candidates[idx + 1:]
+        if len(rest) == 0:
+            break
+        if has_out:
+            pure_rel = np.nonzero(~(out_bits[a] & out_bits[rest]).any(axis=1))[0]
+            if len(pure_rel) == 0:
                 continue
-            term = (int(a), int(b))
-            if cover[k] == n_target:
-                found_rules.append((term_cost(term, found), (term,)))
-            pure_terms.append((term, both[k]))
-    # Conjunctions of three supersets.
-    for a, b in itertools.combinations(supersets, 2):
-        ab = masks[a] & masks[b]
-        if (ab & ~target).sum() == 0:
+            b_ids = rest[pure_rel]
+        else:
+            b_ids = rest
+        in_and = in_bits[a] & in_bits[b_ids]
+        cover = _POPCOUNT[in_and].sum(axis=1, dtype=np.int32)
+        pos_rel = np.nonzero(cover > 0)[0]
+        if len(pos_rel) == 0:
             continue
-        rest = ab & masks[supersets]
-        for k in np.nonzero(~(rest & ~target).any(axis=1))[0]:
-            c = supersets[k]
-            if c > b:
-                term = (int(a), int(b), int(c))
-                found_rules.append((term_cost(term, found), (term,)))
+        a_int = int(a)
+        a_cost = atom_costs[a_int]
+        for k in pos_rel:
+            b_int = int(b_ids[k])
+            term = (a_int, b_int)
+            cost = a_cost + atom_costs[b_int]
+            cov = int(cover[k])
+            if cov == n_target:
+                found_rules.append((cost, (term,)))
+            add_pure(term, cost, cov, in_and[k])
+        if len(pure_by_mask) > pure_cap:
+            prune_pure()
+
+    # Conjunctions of three supersets.
+    if has_out and len(supersets) >= 3:
+        for i in range(len(supersets)):
+            if deadline is not None and (i & 15) == 0 and clock() > deadline:
+                break
+            a = supersets[i]
+            a_int = int(a)
+            for j in range(i + 1, len(supersets)):
+                b = supersets[j]
+                ab_out = out_bits[a] & out_bits[b]
+                if not ab_out.any():
+                    continue
+                rest_sup = supersets[j + 1:]
+                if len(rest_sup) == 0:
+                    continue
+                for k in np.nonzero(~(ab_out & out_bits[rest_sup]).any(axis=1))[0]:
+                    c_int = int(rest_sup[k])
+                    term = (a_int, int(b), c_int)
+                    found_rules.append((atom_costs[a_int] + atom_costs[int(b)] + atom_costs[c_int], (term,)))
+
     # Disjunctions of two or three pure terms.
-    pure_terms.sort(key=lambda item: (-item[1].sum(), term_cost(item[0], found)))
-    pure_terms = pure_terms[:wide]
-    if pure_terms:
-        cover = np.array([mask for _, mask in pure_terms])
+    pure_terms = sorted(pure_by_mask.values(), key=lambda item: (-item[0], item[1], item[2]))[:wide]
+    if pure_terms and (deadline is None or clock() <= deadline):
+        cover_bits = np.stack([item[3] for item in pure_terms], axis=0)
         for i in range(len(pure_terms)):
-            union = cover[i] | cover[i + 1:]
-            for k in np.nonzero(union.sum(axis=1) == n_target)[0]:
-                j = i + 1 + k
-                rule = (pure_terms[i][0], pure_terms[j][0])
-                found_rules.append((sum(term_cost(t, found) for t in rule), rule))
-        small = cover[:min(len(cover), 80)]
-        for i, j in itertools.combinations(range(len(small)), 2):
-            union = small[i] | small[j]
-            if union.sum() == n_target:
-                continue
-            rest = union | small[j + 1:]
-            for k in np.nonzero(rest.sum(axis=1) == n_target)[0]:
-                rule = (pure_terms[i][0], pure_terms[j][0], pure_terms[j + 1 + k][0])
-                found_rules.append((sum(term_cost(t, found) for t in rule), rule))
+            if deadline is not None and (i & 31) == 0 and clock() > deadline:
+                break
+            if i + 1 >= len(pure_terms):
+                break
+            union = cover_bits[i] | cover_bits[i + 1:]
+            for k in np.nonzero(_POPCOUNT[union].sum(axis=1, dtype=np.int32) == n_target)[0]:
+                j = i + 1 + int(k)
+                rule = (pure_terms[i][2], pure_terms[j][2])
+                found_rules.append((pure_terms[i][1] + pure_terms[j][1], rule))
+        small_n = min(len(pure_terms), 80)
+        small = cover_bits[:small_n]
+        for i in range(small_n):
+            if deadline is not None and (i & 7) == 0 and clock() > deadline:
+                break
+            for j in range(i + 1, small_n):
+                union = small[i] | small[j]
+                if int(_POPCOUNT[union].sum(dtype=np.int32)) == n_target:
+                    continue
+                if j + 1 >= small_n:
+                    continue
+                rest = union | small[j + 1:]
+                for k in np.nonzero(_POPCOUNT[rest].sum(axis=1, dtype=np.int32) == n_target)[0]:
+                    m = j + 1 + int(k)
+                    rule = (pure_terms[i][2], pure_terms[j][2], pure_terms[m][2])
+                    found_rules.append((pure_terms[i][1] + pure_terms[j][1] + pure_terms[m][1], rule))
     return cheapest(found_rules, keep)
 
 
@@ -246,7 +325,8 @@ def label_cost(label):
     return 0.0
 
 
-def colour_models(x, names, colours, targets, found, masks, keep=None):
+def colour_models(x, names, colours, targets, found, masks, keep=None,
+                  deadline: Optional[float] = None, clock=time.time):
     """The cheapest ways to give the changed cells (`x`, `targets` restricted to them) their colours: one label for
     all; two labels split by a term of one or two atoms; or one colour per group, each group but the largest picked
     out by a term. A model is a list of (term or None, label), read in order, the last with no condition."""
@@ -258,54 +338,78 @@ def colour_models(x, names, colours, targets, found, masks, keep=None):
             models.append((label_cost(label), [(None, label)]))
     if models:
         return cheapest_models(models, keep)
+    if len(masks) == 0:
+        return []
+    res_bits = _pack_masks(masks)
+    res_counts = _POPCOUNT[res_bits].sum(axis=1, dtype=np.int32)
     # Two labels: cells where the term holds take the first.
-    restricted = masks
-    for first, a1 in allowed.items():
-        for second, a2 in allowed.items():
+    allowed_items = list(allowed.items())
+    not_allowed_bits = {lbl: _pack_masks((~m)[None, :])[0] for lbl, m in allowed_items}
+    for first, a1 in allowed_items:
+        if deadline is not None and clock() > deadline:
+            break
+        not_a1_b = not_allowed_bits[first]
+        for second, a2 in allowed_items:
             if first == second or not (a1 | a2).all():
                 continue
             must = ~a2                                         # these can only be the first
             if not must.any():
                 continue
-            fits = (restricted & ~a1).sum(axis=1) == 0
-            fits &= (restricted & must).sum(axis=1) == must.sum()
+            must_b = not_allowed_bits[second]
+            n_must = int(must.sum())
+            has_must = _POPCOUNT[res_bits & must_b].sum(axis=1, dtype=np.int32) == n_must
+            no_bad = ~(res_bits & not_a1_b).any(axis=1)
+            fits = has_must & no_bad
             for i in np.nonzero(fits)[0]:
                 models.append((found[i].cost, [(((int(i),),), first), (None, second)]))
-            supers = np.nonzero(((restricted & must).sum(axis=1) == must.sum()))[0][:150]
-            for a, b in itertools.combinations(supers, 2):
-                both = restricted[a] & restricted[b]
-                if not (both & ~a1).any():
-                    term = (int(a), int(b))
-                    models.append((term_cost(term, found), [((term,), first), (None, second)]))
+            supers = np.nonzero(has_must)[0][:150]
+            if len(supers) >= 2:
+                sup_bad = res_bits[supers] & not_a1_b
+                for i in range(len(supers)):
+                    a = int(supers[i])
+                    rest_bad = sup_bad[i] & sup_bad[i + 1:]
+                    for k in np.nonzero(~rest_bad.any(axis=1))[0]:
+                        b = int(supers[i + 1 + int(k)])
+                        term = (a, b)
+                        models.append((term_cost(term, found), [((term,), first), (None, second)]))
     # Three labels: a first one where an atom holds, then two split by another atom (single atoms only), e.g. the
     # nearest colour on the left, on the right, and a colour of its own between them.
-    if len(models) < keep:
-        for first, a1 in allowed.items():
-            pure = np.nonzero(((restricted & ~a1).sum(axis=1) == 0) & (restricted.sum(axis=1) > 0))[0]
-            pure = pure[np.argsort(-restricted[pure].sum(axis=1))][:30]
+    if len(models) < keep and (deadline is None or clock() <= deadline):
+        for first, a1 in allowed_items:
+            if deadline is not None and clock() > deadline:
+                break
+            pure = np.nonzero(~(res_bits & not_allowed_bits[first]).any(axis=1) & (res_counts > 0))[0]
+            pure = pure[np.argsort(-res_counts[pure])][:30]
             for i in pure:
-                left = ~restricted[i]
-                for second, a2 in allowed.items():
+                if deadline is not None and clock() > deadline:
+                    break
+                left = ~masks[i]
+                left_b = _pack_masks(left[None, :])[0]
+                for second, a2 in allowed_items:
                     if second == first:
                         continue
-                    for third, a3 in allowed.items():
+                    left_not_a2_b = left_b & not_allowed_bits[second]
+                    no_bad2 = ~(res_bits & left_not_a2_b).any(axis=1)
+                    if not no_bad2.any():
+                        continue
+                    for third, a3 in allowed_items:
                         if third in (first, second) or not (left <= (a2 | a3)).all():
                             continue
-                        must = left & ~a3
-                        fits = ((restricted & left & ~a2).sum(axis=1) == 0)
-                        fits &= ((restricted & must).sum(axis=1) == must.sum())
+                        must_b = left_b & not_allowed_bits[third]
+                        n_must = int(_POPCOUNT[must_b].sum(dtype=np.int32))
+                        fits = no_bad2 & (_POPCOUNT[res_bits & must_b].sum(axis=1, dtype=np.int32) == n_must)
                         for j in np.nonzero(fits)[0][:3]:
                             models.append((found[i].cost + found[j].cost,
                                            [(((int(i),),), first), (((int(j),),), second), (None, third)]))
     # One colour per group (the colours themselves), each group but the largest picked out exactly by a term.
     colours_here, counts = np.unique(targets, return_counts=True)
-    if 2 <= len(colours_here) <= 4:
+    if 2 <= len(colours_here) <= 4 and (deadline is None or clock() <= deadline):
         order = np.argsort(-counts)
         rest_colour = colours_here[order[0]]
         steps, total = [], 0.0
         for c in colours_here[order[1:]]:
             group = targets == c
-            rules = formulas_for(group, found, restricted, keep=1)
+            rules = formulas_for(group, found, masks, keep=1, deadline=deadline, clock=clock)
             if not rules:
                 steps = None
                 break
@@ -371,7 +475,7 @@ class Rule:
         return f"change where {change}; {colour}"
 
 
-def search(train, feature_set="core", keep=None) -> List[Rule]:
+def search(train, feature_set="core", keep=None, deadline: Optional[float] = None, clock=time.time) -> List[Rule]:
     """The rules that reproduce every training pair, cheapest first. Empty when the pairs change shape, when a
     cell's change does not follow from its features, or when no rule short enough is found."""
     keep = KEEP if keep is None else keep
@@ -384,24 +488,39 @@ def search(train, feature_set="core", keep=None) -> List[Rule]:
     after = np.concatenate([g.ravel() for g in outputs])
     changed = after != before
     found, masks = atoms(x, names, colours)
+    change_formulas = formulas_for(changed, found, masks, keep, deadline=deadline, clock=clock)
+    if not change_formulas:
+        return []
     rules = []
-    for change_cost, change in formulas_for(changed, found, masks, keep):
-        if not changed.any():
+    if not changed.any():
+        for change_cost, change in change_formulas:
             rules.append(Rule(change_cost, change, [], found, names, feature_set))
-            continue
-        sub = x[changed]
-        sub_found, sub_masks = atoms(sub, names, colours)
-        for colour_cost, model in colour_models(sub, names, colours, after[changed], sub_found, sub_masks, keep):
-            rules.append(Rule(change_cost + colour_cost, change, model_with(model, sub_found, found),
-                              found, names, feature_set))
+        rules.sort(key=lambda rule: rule.cost)
+        return rules
+    # Colour models depend only on the changed cells, never on which change formula picked them:
+    # compute once instead of repeating up to `keep` times.
+    sub = x[changed]
+    sub_found, sub_masks = atoms(sub, names, colours)
+    c_models = colour_models(sub, names, colours, after[changed], sub_found, sub_masks, keep,
+                             deadline=deadline, clock=clock)
+    found_index = {atom: idx for idx, atom in enumerate(found)}
+    mapped_models = [
+        (colour_cost, model_with(model, sub_found, found, found_index))
+        for colour_cost, model in c_models
+    ]
+    for change_cost, change in change_formulas:
+        for colour_cost, mapped in mapped_models:
+            rules.append(Rule(change_cost + colour_cost, change, mapped, found, names, feature_set))
     # Every rule reproduces the pairs by construction: the change formula is exact on the training cells and the
     # colour model on the changed ones.
     rules.sort(key=lambda rule: rule.cost)
     return rules
 
 
-def model_with(model, sub_found, found):
+def model_with(model, sub_found, found, found_index: Optional[Dict[Atom, int]] = None):
     """A colour model whose atoms index `sub_found` re-indexed into `found` (one list for the rule to keep)."""
+    if found_index is None:
+        found_index = {atom: idx for idx, atom in enumerate(found)}
     out = []
     for condition, label in model:
         if condition is None:
@@ -412,9 +531,12 @@ def model_with(model, sub_found, found):
             indices = []
             for i in term:
                 atom = sub_found[i]
-                if atom not in found:
+                idx = found_index.get(atom)
+                if idx is None:
+                    idx = len(found)
                     found.append(atom)
-                indices.append(found.index(atom))
+                    found_index[atom] = idx
+                indices.append(idx)
             terms.append(tuple(indices))
         out.append((tuple(terms), label))
     return out

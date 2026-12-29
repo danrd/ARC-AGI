@@ -14,7 +14,7 @@
   "evaluation": {
    "tasks": 120,
    "searched": 120,
-   "rule_found": 1,
+   "rule_found": 2,
    "solved_two": 0,
    "transformed": [],
    "solved": [],
@@ -30,7 +30,7 @@
       false
      ],
      "found": [],
-     "seconds": 0.6
+     "seconds": 0.4
     },
     {
      "task": "135a2760",
@@ -43,7 +43,7 @@
       false
      ],
      "found": [],
-     "seconds": 7.6
+     "seconds": 2.6
     },
     {
      "task": "136b0064",
@@ -56,37 +56,50 @@
       false
      ],
      "found": [],
-     "seconds": 5.3
+     "seconds": 2.2
     },
     {
      "task": "13e47133",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 5.1
+     "seconds": 12.3
     },
     {
      "task": "142ca369",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 10.4
+     "seconds": 13.2
     },
     {
      "task": "16b78196",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 6.6
+     "seconds": 9.4
     },
     {
      "task": "16de56c4",
@@ -101,7 +114,7 @@
       false
      ],
      "found": [],
-     "seconds": 13.1
+     "seconds": 4.6
     },
     {
      "task": "1818057f",
@@ -114,17 +127,22 @@
       false
      ],
      "found": [],
-     "seconds": 9.8
+     "seconds": 2.6
     },
     {
      "task": "195c6913",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 7.1
+     "seconds": 18.3
     },
     {
      "task": "1ae2feb7",
@@ -141,7 +159,7 @@
       false
      ],
      "found": [],
-     "seconds": 22.9
+     "seconds": 7.4
     },
     {
      "task": "20270e3b",
@@ -171,7 +189,7 @@
       false
      ],
      "found": [],
-     "seconds": 1.7
+     "seconds": 0.9
     },
     {
      "task": "21897d95",
@@ -186,7 +204,7 @@
       false
      ],
      "found": [],
-     "seconds": 44.2
+     "seconds": 16.4
     },
     {
      "task": "221dfab4",
@@ -201,7 +219,7 @@
       false
      ],
      "found": [],
-     "seconds": 34.4
+     "seconds": 4.9
     },
     {
      "task": "247ef758",
@@ -216,7 +234,7 @@
       false
      ],
      "found": [],
-     "seconds": 27.4
+     "seconds": 6.4
     },
     {
      "task": "269e22fb",
@@ -244,7 +262,7 @@
       false
      ],
      "found": [],
-     "seconds": 16.1
+     "seconds": 4.9
     },
     {
      "task": "28a6681f",
@@ -257,7 +275,7 @@
       false
      ],
      "found": [],
-     "seconds": 14.9
+     "seconds": 5.0
     },
     {
      "task": "291dc1e1",
@@ -283,7 +301,7 @@
       false
      ],
      "found": [],
-     "seconds": 3.2
+     "seconds": 1.3
     },
     {
      "task": "2ba387bc",
@@ -302,11 +320,14 @@
      "task": "2c181942",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 5.1
+     "seconds": 3.8
     },
     {
      "task": "2d0172a1",
@@ -334,7 +355,7 @@
       false
      ],
      "found": [],
-     "seconds": 11.6
+     "seconds": 3.9
     },
     {
      "task": "332f06d7",
@@ -347,17 +368,20 @@
       false
      ],
      "found": [],
-     "seconds": 19.8
+     "seconds": 3.9
     },
     {
      "task": "35ab12c3",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 8.8
+     "seconds": 6.1
     },
     {
      "task": "36a08778",
@@ -372,7 +396,7 @@
       false
      ],
      "found": [],
-     "seconds": 19.8
+     "seconds": 4.3
     },
     {
      "task": "38007db0",
@@ -402,7 +426,7 @@
       false
      ],
      "found": [],
-     "seconds": 16.1
+     "seconds": 2.6
     },
     {
      "task": "3dc255db",
@@ -415,17 +439,22 @@
       false
      ],
      "found": [],
-     "seconds": 12.5
+     "seconds": 3.9
     },
     {
      "task": "3e6067c3",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 10.4
+     "seconds": 8.1
     },
     {
      "task": "409aa875",
@@ -438,7 +467,7 @@
       false
      ],
      "found": [],
-     "seconds": 14.2
+     "seconds": 3.7
     },
     {
      "task": "446ef5d2",
@@ -453,7 +482,7 @@
       false
      ],
      "found": [],
-     "seconds": 12.8
+     "seconds": 4.4
     },
     {
      "task": "45a5af55",
@@ -481,7 +510,7 @@
       false
      ],
      "found": [],
-     "seconds": 33.4
+     "seconds": 6.9
     },
     {
      "task": "4c3d4a41",
@@ -496,17 +525,20 @@
       false
      ],
      "found": [],
-     "seconds": 10.3
+     "seconds": 4.0
     },
     {
      "task": "4c416de3",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 5.2
+     "seconds": 9.7
     },
     {
      "task": "4c7dc4dd",
@@ -540,16 +572,23 @@
     },
     {
      "task": "53fb4810",
-     "transform": null,
-     "rule": null,
+     "transform": "identity",
+     "rule": "change where (col_has_4 == 1 and from_bottom > 7) or (nearest_down == 4) or (col_mod_2 == 1 and nearest_down == 2); box_height <= 23 -> src:nearest_down; row_from_bottom_mod_2 == 0 -> abs:4; otherwise -> abs:2",
      "first": [
       false
      ],
      "second": [
       false
      ],
-     "found": [],
-     "seconds": 7.4
+     "found": [
+      {
+       "transform": "identity",
+       "feature_set": "rich",
+       "cost": 7.5
+      }
+     ],
+     "cost": 7.5,
+     "seconds": 2.3
     },
     {
      "task": "5545f144",
@@ -577,7 +616,7 @@
       false
      ],
      "found": [],
-     "seconds": 18.6
+     "seconds": 4.1
     },
     {
      "task": "58490d8a",
@@ -590,7 +629,7 @@
       false
      ],
      "found": [],
-     "seconds": 1.2
+     "seconds": 0.7
     },
     {
      "task": "58f5dbd5",
@@ -609,11 +648,14 @@
      "task": "5961cc34",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.8
+     "seconds": 4.1
     },
     {
      "task": "5dbc8537",
@@ -628,27 +670,35 @@
       false
      ],
      "found": [],
-     "seconds": 2.7
+     "seconds": 1.0
     },
     {
      "task": "62593bfd",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 5.8
+     "seconds": 9.5
     },
     {
      "task": "64efde09",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 9.8
+     "seconds": 4.1
     },
     {
      "task": "65b59efc",
@@ -676,7 +726,7 @@
       false
      ],
      "found": [],
-     "seconds": 2.2
+     "seconds": 1.0
     },
     {
      "task": "6e453dd6",
@@ -689,17 +739,22 @@
       false
      ],
      "found": [],
-     "seconds": 6.1
+     "seconds": 1.8
     },
     {
      "task": "6e4f6532",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.6
+     "seconds": 11.0
     },
     {
      "task": "6ffbe589",
@@ -712,7 +767,7 @@
       false
      ],
      "found": [],
-     "seconds": 1.5
+     "seconds": 0.5
     },
     {
      "task": "71e489b6",
@@ -727,7 +782,7 @@
       false
      ],
      "found": [],
-     "seconds": 16.3
+     "seconds": 3.6
     },
     {
      "task": "7491f3cf",
@@ -740,7 +795,7 @@
       false
      ],
      "found": [],
-     "seconds": 11.5
+     "seconds": 2.9
     },
     {
      "task": "7666fa5d",
@@ -753,7 +808,7 @@
       false
      ],
      "found": [],
-     "seconds": 9.6
+     "seconds": 3.6
     },
     {
      "task": "78332cb0",
@@ -774,11 +829,14 @@
      "task": "7b0280bc",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.0
+     "seconds": 6.6
     },
     {
      "task": "7b3084d4",
@@ -817,17 +875,20 @@
       false
      ],
      "found": [],
-     "seconds": 15.4
+     "seconds": 2.5
     },
     {
      "task": "7c66cb00",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 7.3
+     "seconds": 5.0
     },
     {
      "task": "7ed72f31",
@@ -842,7 +903,7 @@
       false
      ],
      "found": [],
-     "seconds": 42.9
+     "seconds": 10.0
     },
     {
      "task": "800d221b",
@@ -855,7 +916,7 @@
       false
      ],
      "found": [],
-     "seconds": 42.0
+     "seconds": 12.1
     },
     {
      "task": "80a900e0",
@@ -868,7 +929,7 @@
       false
      ],
      "found": [],
-     "seconds": 32.8
+     "seconds": 9.9
     },
     {
      "task": "8698868d",
@@ -881,7 +942,7 @@
       false
      ],
      "found": [],
-     "seconds": 0.9
+     "seconds": 0.3
     },
     {
      "task": "88bcf3b4",
@@ -896,17 +957,22 @@
       false
      ],
      "found": [],
-     "seconds": 64.2
+     "seconds": 13.2
     },
     {
      "task": "88e364bc",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 9.6
+     "seconds": 13.0
     },
     {
      "task": "89565ca0",
@@ -938,11 +1004,16 @@
      "task": "8b7bacbf",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 9.1
+     "seconds": 6.9
     },
     {
      "task": "8b9c3697",
@@ -955,7 +1026,7 @@
       false
      ],
      "found": [],
-     "seconds": 19.1
+     "seconds": 2.7
     },
     {
      "task": "8e5c0c38",
@@ -970,17 +1041,20 @@
       false
      ],
      "found": [],
-     "seconds": 68.1
+     "seconds": 11.5
     },
     {
      "task": "8f215267",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 5.1
+     "seconds": 4.0
     },
     {
      "task": "8f3a5a89",
@@ -993,7 +1067,7 @@
       false
      ],
      "found": [],
-     "seconds": 20.4
+     "seconds": 4.9
     },
     {
      "task": "9385bd28",
@@ -1008,12 +1082,12 @@
       false
      ],
      "found": [],
-     "seconds": 34.8
+     "seconds": 7.0
     },
     {
      "task": "97d7923e",
      "transform": "identity",
-     "rule": "change where (blob_majority == 3 and orthogonal_foreground > 1) or (blob_majority == 5 and mirror_left_right == 5) or (blob_majority == 7 and row_has_5 == 1); otherwise -> src:blob_minority",
+     "rule": "change where (blob_majority == 3 and orthogonal_foreground > 1) or (blob_majority == 5 and mirror_left_right == 5) or (blob_majority == 7 and colour == 7); otherwise -> src:blob_minority",
      "first": [
       false
      ],
@@ -1028,37 +1102,46 @@
       }
      ],
      "cost": 6.25,
-     "seconds": 47.0
+     "seconds": 9.3
     },
     {
      "task": "981571dc",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.5
+     "seconds": 20.0
     },
     {
      "task": "9aaea919",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.5
+     "seconds": 15.3
     },
     {
      "task": "9bbf930d",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 7.9
+     "seconds": 3.3
     },
     {
      "task": "a251c730",
@@ -1077,11 +1160,16 @@
      "task": "a25697e4",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 20.3
+     "seconds": 7.0
     },
     {
      "task": "a32d8b75",
@@ -1102,21 +1190,27 @@
      "task": "a395ee82",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.6
+     "seconds": 7.4
     },
     {
      "task": "a47bf94d",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 5.2
+     "seconds": 4.2
     },
     {
      "task": "a6f40cea",
@@ -1142,14 +1236,22 @@
       false
      ],
      "found": [],
-     "seconds": 13.4
+     "seconds": 2.6
     },
     {
      "task": "abc82100",
+     "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
-     "timed_out": true
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
+     "found": [],
+     "seconds": 14.4
     },
     {
      "task": "b0039139",
@@ -1170,21 +1272,27 @@
      "task": "b10624e5",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 10.3
+     "seconds": 10.7
     },
     {
      "task": "b5ca7ac4",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 5.4
+     "seconds": 10.3
     },
     {
      "task": "b6f77b65",
@@ -1201,17 +1309,20 @@
       false
      ],
      "found": [],
-     "seconds": 98.4
+     "seconds": 19.5
     },
     {
      "task": "b99e7126",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 25.0
+     "seconds": 9.1
     },
     {
      "task": "b9e38dc0",
@@ -1224,7 +1335,7 @@
       false
      ],
      "found": [],
-     "seconds": 13.2
+     "seconds": 3.1
     },
     {
      "task": "bf45cf4b",
@@ -1250,7 +1361,7 @@
       false
      ],
      "found": [],
-     "seconds": 38.9
+     "seconds": 7.4
     },
     {
      "task": "c7f57c3e",
@@ -1263,7 +1374,7 @@
       false
      ],
      "found": [],
-     "seconds": 21.9
+     "seconds": 5.7
     },
     {
      "task": "cb2d8a2c",
@@ -1278,17 +1389,22 @@
       false
      ],
      "found": [],
-     "seconds": 29.3
+     "seconds": 5.7
     },
     {
      "task": "cbebaa4b",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.4
+     "seconds": 15.2
     },
     {
      "task": "d35bdbdc",
@@ -1305,27 +1421,35 @@
       false
      ],
      "found": [],
-     "seconds": 59.3
+     "seconds": 20.8
     },
     {
      "task": "d59b0160",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false
+     ],
+     "second": [
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 4.3
+     "seconds": 9.6
     },
     {
      "task": "d8e07eb2",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 9.1
+     "seconds": 14.7
     },
     {
      "task": "da515329",
@@ -1338,7 +1462,7 @@
       false
      ],
      "found": [],
-     "seconds": 11.1
+     "seconds": 3.3
     },
     {
      "task": "db0c5428",
@@ -1351,7 +1475,7 @@
       false
      ],
      "found": [],
-     "seconds": 32.0
+     "seconds": 5.4
     },
     {
      "task": "db695cfb",
@@ -1364,7 +1488,7 @@
       false
      ],
      "found": [],
-     "seconds": 6.5
+     "seconds": 1.8
     },
     {
      "task": "dbff022c",
@@ -1377,7 +1501,7 @@
       false
      ],
      "found": [],
-     "seconds": 28.7
+     "seconds": 5.5
     },
     {
      "task": "dd6b8c4b",
@@ -1392,7 +1516,7 @@
       false
      ],
      "found": [],
-     "seconds": 18.0
+     "seconds": 5.8
     },
     {
      "task": "de809cff",
@@ -1405,7 +1529,7 @@
       false
      ],
      "found": [],
-     "seconds": 33.0
+     "seconds": 6.1
     },
     {
      "task": "dfadab01",
@@ -1418,27 +1542,37 @@
       false
      ],
      "found": [],
-     "seconds": 36.0
+     "seconds": 6.9
     },
     {
      "task": "e12f9a14",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 10.3
+     "seconds": 12.9
     },
     {
      "task": "e3721c99",
      "transform": null,
      "rule": null,
-     "first": [],
-     "second": [],
+     "first": [
+      false,
+      false
+     ],
+     "second": [
+      false,
+      false
+     ],
      "found": [],
-     "memory_error": true,
-     "seconds": 7.0
+     "seconds": 18.1
     },
     {
      "task": "e376de54",
@@ -1451,7 +1585,7 @@
       false
      ],
      "found": [],
-     "seconds": 22.3
+     "seconds": 5.2
     },
     {
      "task": "e8686506",
@@ -1490,7 +1624,7 @@
       false
      ],
      "found": [],
-     "seconds": 5.1
+     "seconds": 1.7
     },
     {
      "task": "eee78d87",
@@ -1548,7 +1682,7 @@
       false
      ],
      "found": [],
-     "seconds": 27.1
+     "seconds": 6.9
     },
     {
      "task": "fc7cae8d",

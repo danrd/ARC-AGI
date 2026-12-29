@@ -50,11 +50,18 @@ def candidates(train, test_input, feature_sets: Sequence[str] = ("core", "rich")
     """Every transformation with a rule that reproduces all the pairs, cheapest first. `seconds` is how long the
     searches may take altogether: when it is spent the transformations not tried yet are left out."""
     started, found = clock(), []
+    deadline = None if seconds is None else started + seconds
+    pass_deadline = deadline is not None and clock is time.time
     for name, pairs, test in reachable(train, test_input):
-        if seconds is not None and clock() - started > seconds:
+        if deadline is not None and clock() > deadline:
             break
         for feature_set in feature_sets:
-            rules = rule_search.search(pairs, feature_set)
+            if pass_deadline:
+                if time.time() > deadline:
+                    break
+                rules = rule_search.search(pairs, feature_set, deadline=deadline)
+            else:
+                rules = rule_search.search(pairs, feature_set)
             if rules:
                 found.append(Candidate(name, feature_set, rules, test))
                 break

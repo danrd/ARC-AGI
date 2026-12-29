@@ -106,6 +106,7 @@ def _init_program_worker(prior_path):
 
 def _program_one(args):
     task_id, challenge, seconds, seed, search_kind = args
+    from rl.program_search import is_general_program
     from rl.shape_programs import search_shape_program, shape_answers
 
     pairs = [(p["input"], p["output"]) for p in challenge["train"]]
@@ -118,6 +119,13 @@ def _program_one(args):
     )
     if not found.solved:
         return task_id, None
+    if found.env is not None and found.found is not None and found.found.path:
+        general_ok, _ = is_general_program(
+            found.env, found.found.path,
+            transform=found.transform, post_transform=found.post_transform,
+        )
+        if not general_ok:
+            return task_id, None
     guesses = shape_answers(found, test_ins[0])
     return task_id, guesses[0].tolist() if guesses else None
 

@@ -181,3 +181,20 @@ def test_the_width_and_the_number_of_rules_kept_are_read_when_the_search_runs(mo
     assert len(rs.formulas_for(target, found, masks)) == 1
     monkeypatch.setattr(rs, "KEEP", 12)
     assert len(rs.formulas_for(target, found, masks)) > 1
+
+
+def test_packed_bitset_formulas_handle_large_targets_and_deadline():
+    # > 300 target cells ensures packed uint8 popcounts do not overflow uint8.
+    n = 400
+    a = np.zeros(n, dtype=int)
+    b = np.zeros(n, dtype=int)
+    a[:320] = 1
+    b[20:340] = 2
+    x = np.stack([a, b], axis=1)
+    found, masks = rs.atoms(x, ["a", "b"], {"a", "b"})
+    target = (a == 1) & (b == 2)  # 300 target cells
+    rules = rs.formulas_for(target, found, masks)
+    assert rules and rules[0][0] == 2.0
+    assert np.array_equal(rs.holds(rules[0][1], found, x, ["a", "b"]), target)
+    # Expired deadline stops the pair loop immediately without crashing.
+    rs.formulas_for(target, found, masks, deadline=0.0, clock=lambda: 1.0)

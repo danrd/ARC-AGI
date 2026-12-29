@@ -209,3 +209,75 @@ def test_best_first_search_and_simplify_program():
     assert s_env.solved(p2)
     simplified = simplify_program(s_env, [(p0, act1), (p1, act2)])
     assert len(simplified) == 1 and simplified[0][1] == Action("green_recolor", 2, "all")
+
+
+def test_mdl_lopo_and_solomonoff_answers():
+    from rl.program_env import Action
+    from rl.program_search import (
+        action_mdl,
+        answers,
+        generalization_stats,
+        is_general_program,
+        lopo_consistency,
+        program_mdl,
+    )
+
+    # Structural MDL strictly prefers 'all' < intrinsic < positional/rank and colour-free < 2-colour literals.
+    assert action_mdl(Action("erase", 1, "all")) < action_mdl(Action("erase", 1, "with_hole"))
+    assert action_mdl(Action("erase", 1, "with_hole")) < action_mdl(Action("erase", 1, "bottom"))
+    assert action_mdl(Action("erase", 1, "all")) < action_mdl(Action("red_part_recolor_blue", 1, "all"))
+
+    # A clean general 1-step rule on 3 pairs has low MDL and LOPO == 1.0.
+    p1 = (np.array([[0, 1, 0, 2, 0]]), np.array([[0, 3, 0, 3, 0]]))
+    p2 = (np.array([[0, 2, 0, 1, 0]]), np.array([[0, 3, 0, 3, 0]]))
+    p3 = (np.array([[0, 4, 0, 5, 0]]), np.array([[0, 3, 0, 3, 0]]))
+    env = ProgramEnv([p1, p2, p3], names=["green_recolor"], max_steps=2)
+    st = env.start()
+    act = Action("green_recolor", 1, "all")
+    path = [(st, act)]
+    assert program_mdl(path) == action_mdl(act)
+    ok, stats = is_general_program(env, path)
+    assert ok and stats["brittle_selectors"] == 0 and stats["noop_pairs"] == 0
+    assert lopo_consistency(env, path) == 1.0
+
+    # MDL-weighted answers prefers 'all' over positional synonyms when they diverge on test.
+    q1 = (np.array([[0, 1, 0]]), np.array([[0, 3, 0]]))
+    q2 = (np.array([[0, 2, 0]]), np.array([[0, 3, 0]]))
+    q_env = ProgramEnv([q1, q2], names=["green_recolor"], max_steps=1)
+    q_path = [(q_env.start(), Action("green_recolor", 1, "all"))]
+    preds = answers(q_env, q_path, np.array([[0, 1, 0, 2, 0]]), mdl_beta=1.0)
+    assert preds and np.array_equal(preds[0], np.array([[0, 3, 0, 3, 0]]))
+
+    # A 3-step chain with brittle selectors and pair-specific no-ops is flagged by generalization_stats.
+    t1 = (np.array([[0, 1, 0, 7, 0]]), np.array([[0, 4, 0, 7, 0]]))
+    t2 = (np.array([[0, 7, 0, 2, 0]]), np.array([[0, 7, 0, 5, 0]]))
+    t3 = (np.array([[0, 3, 3, 0, 7]]), np.array([[0, 6, 6, 0, 7]]))
+    over_env = ProgramEnv(
+        [t1, t2, t3],
+        names=["yellow_part_recolor_blue", "gray_part_recolor_red", "magenta_part_recolor_green"],
+        max_steps=3,
+    )
+    o0 = over_env.start()
+    a1 = Action("yellow_part_recolor_blue", 1, "left")
+    o1 = over_env.apply(o0, a1)
+    assert o1 is not None
+    a2 = Action("gray_part_recolor_red", 1, "right")
+    o2 = over_env.apply(o1, a2)
+    assert o2 is not None
+    a3 = Action("magenta_part_recolor_green", 1, "left")
+    o3 = over_env.apply(o2, a3)
+    assert o3 is not None and over_env.solved(o3)
+    over_path = [(o0, a1), (o1, a2), (o2, a3)]
+    gstats = generalization_stats(over_env, over_path)
+    assert gstats["mdl"] > 5.0 and gstats["brittle_selectors"] == 3 and gstats["noop_pairs"] == 6
+    accepted, _ = is_general_program(over_env, over_path)
+    assert not accepted
+    # Brittle shape transform selector combined with a per-pair no-op step is also rejected.
+    n1 = (np.array([[0, 1, 0]]), np.array([[0, 4, 0]]))
+    n2 = (np.array([[0, 2, 0]]), np.array([[0, 2, 0]]))
+    n_env = ProgramEnv([n1, n2], names=["yellow_part_recolor_blue"], max_steps=1)
+    n_act = Action("yellow_part_recolor_blue", 1, "all")
+    n_path = [(n_env.start(), n_act)]
+    ok_plain, _ = is_general_program(n_env, n_path, transform="identity")
+    ok_brittle_tf, stats_tf = is_general_program(n_env, n_path, transform="crop_bbox:1:top")
+    assert ok_plain and not ok_brittle_tf and stats_tf["brittle_selectors"] == 1 and stats_tf["noop_pairs"] == 1

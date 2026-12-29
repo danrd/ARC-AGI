@@ -131,6 +131,7 @@ class ProgramRLModule:
         return self._prior
 
     def solve(self, task) -> Dict[str, Any]:
+        from rl.program_search import is_general_program
         from rl.shape_programs import search_shape_program, shape_answers
 
         pairs = [(np.asarray(s.train_inp), np.asarray(s.train_out)) for s in task.subtasks]
@@ -144,12 +145,22 @@ class ProgramRLModule:
         )
         guesses = shape_answers(found, test_inp) if found.solved else []
         grid = guesses[0] if guesses else None
+        general_ok = True
+        gen_stats: Dict[str, float] = {}
+        if found.solved and found.env is not None and found.found is not None and found.found.path:
+            general_ok, gen_stats = is_general_program(
+                found.env, found.found.path,
+                transform=found.transform, post_transform=found.post_transform,
+            )
         return {
             "solution": grid,
-            "rl_verified": grid is not None,
+            "rl_verified": grid is not None and general_ok,
             "module_results": {
                 "source": "program",
                 "solved": found.solved,
+                "general_ok": general_ok,
+                "mdl": found.mdl,
+                "generalization": gen_stats,
                 "transform": found.transform,
                 "post_transform": found.post_transform,
                 "program": found.program,

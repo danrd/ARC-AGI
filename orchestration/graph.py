@@ -117,7 +117,41 @@ class AgentState(TypedDict, total=False):
     history: Annotated[List[InteractionRecord], operator.add]
 
 
-def _dispatch_symbolic(task: Any, symbolic_module: Optional[Any] = None) -> Dict[str, Any]:
+def _dispatch_transformed_rules(task: Any, cost_limit: float = 5.0, seconds: float = 15.0) -> Optional[Dict[str, Any]]:
+    """Run `symbolic.transformed_rules` (whole-grid transform + cell rule search)
+    when the 3 fast symbolic solvers did not solve `task`, keeping only rules
+    with `cost <= cost_limit` (matching the offline ensemble's high-precision cut)."""
+    import numpy as np
+
+    from symbolic import rule_search, transformed_rules
+
+    rule_search.RELATIONAL = True
+    train = [{"input": np.asarray(s.train_inp), "output": np.asarray(s.train_out)} for s in task.subtasks]
+    test_inp = np.asarray(task.test_subtask.train_inp)
+    try:
+        found = transformed_rules.candidates(train, test_inp, ("core", "rich", "rich_ext"), seconds=seconds)
+    except MemoryError:
+        return None
+    if not found or found[0].cost > cost_limit:
+        return None
+    guesses = transformed_rules.attempts(found, tries=1)
+    if not guesses:
+        return None
+    top = found[0]
+    return {
+        "solution": guesses[0],
+        "module_results": {
+            "source": "rules",
+            "transform": top.transform,
+            "cost": round(float(top.cost), 3),
+            "debug": f"transformed_rules:{top.transform} cost={top.cost:.2f}",
+        },
+    }
+
+
+def _dispatch_symbolic(task: Any, symbolic_module: Optional[Any] = None,
+                       include_rules: bool = False, rule_cost_limit: float = 5.0,
+                       rule_seconds: float = 15.0) -> Dict[str, Any]:
     """Tries each of SymbolicModule's solvers in turn, returns the first
     success. Solvers need no model/config, so default instances are built
     here if the caller didn't supply one.
@@ -126,7 +160,8 @@ def _dispatch_symbolic(task: Any, symbolic_module: Optional[Any] = None) -> Dict
     right 7-9% of the time, and holding it to the task's own examples takes
     that to 100% on training and 93.5% on evaluation - see checked_solve. A solver that cannot reproduce an example it was shown comes
     back as a failure here, so the next solver gets its turn instead of
-    the first claim winning.
+    the first claim winning. When `include_rules=True`, falls back to
+    `symbolic.transformed_rules` capped at `rule_cost_limit` and `rule_seconds`.
     """
     from symbolic.symbolic_module import SymbolicModule, checked_solve
 
@@ -141,6 +176,10 @@ def _dispatch_symbolic(task: Any, symbolic_module: Optional[Any] = None) -> Dict
             if result.success:
                 return {"solution": result.grid, "module_results": {"debug": result.debug}}
             errors.append(result.debug)
+    if include_rules:
+        rule_hit = _dispatch_transformed_rules(task, cost_limit=rule_cost_limit, seconds=rule_seconds)
+        if rule_hit is not None:
+            return rule_hit
     return {"solution": "", "module_results": {"error": "; ".join(errors)}}
 
 
@@ -162,6 +201,9 @@ def default_module_dispatch(state: AgentState) -> Dict[str, Any]:
 def make_module_dispatch_fn(
     symbolic_module: Optional[Any] = None,
     subsymbolic_module: Optional[Any] = None,
+    include_rules: bool = False,
+    rule_cost_limit: float = 5.0,
+    rule_seconds: float = 15.0,
 ) -> Callable[[AgentState], Dict[str, Any]]:
     """Builds a module_dispatch_fn for solve_task(), routing to real module
     instances assembled once at the system level — pass a
@@ -174,7 +216,12 @@ def make_module_dispatch_fn(
         task = state["task"]
 
         if module_name == "symbolic":
-            return _dispatch_symbolic(task, symbolic_module)
+            return _dispatch_symbolic(
+                task, symbolic_module,
+                include_rules=include_rules,
+                rule_cost_limit=rule_cost_limit,
+                rule_seconds=rule_seconds,
+            )
         if module_name == "subsymbolic":
             if subsymbolic_module is None:
                 return {"solution": "", "module_results": {"error": "no SubsymbolicModule configured"}}

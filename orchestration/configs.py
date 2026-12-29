@@ -54,7 +54,10 @@ class OrchestrationOptions:
     rl: bool = True                      # False: no RL job, and in a run over the agent registry no agent has the interactive module
     rl_backend: str = "ppo"              # "ppo": per-task PPO (rl_job.default_rl_start_fn); "program": ProgramRLModule search
     program_seconds: float = 15.0        # CPU budget when rl_backend == "program"
-    program_search: str = "two_phase"    # "beam" | "progressive" | "two_phase"
+    program_search: str = "two_phase"    # "beam" | "progressive" | "best_first" | "two_phase"
+    symbolic_rules: bool = False         # True: run symbolic.transformed_rules after the 3 fast symbolic modules
+    rule_cost_limit: float = 5.0         # max rule cost accepted by live transformed_rules
+    rule_seconds: float = 15.0           # time cap per task for live transformed_rules
 
 
 @dataclass

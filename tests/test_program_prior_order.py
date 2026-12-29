@@ -8,9 +8,11 @@ from rl.program_search import (
     NameRecord,
     _by_prior,
     beam_search,
+    best_first_search,
     family_of,
     mcts_search,
     progressive_beam_search,
+    simplify_program,
     two_phase_search,
 )
 from symbolic.selectors import LEVELS, SELECTOR_NAMES
@@ -181,7 +183,29 @@ def test_two_phase_search_solves_short_and_falls_back_to_progressive():
     root_key = tuple(s.grid.tobytes() for s in hard.start())
     res = two_phase_search(
         hard, steps=300, beam_fraction=0.3, prog_max_depth=3, prog_schedule=(40, 120),
+        phase2="progressive",
         prior_fn=lambda e, p: prior_for("recolor"), rng=np.random.default_rng(0),
         on_step=lambda pos, act, b, a: seen_depths.add(tuple(s.grid.tobytes() for s in pos) == root_key),
     )
     assert res.steps == 300 and seen_depths == {True, False}
+
+
+def test_best_first_search_and_simplify_program():
+    from rl.program_env import Action
+    env = env_of(max_steps=3, reuse=True)
+    found = best_first_search(
+        env, steps=400, prior_fn=lambda e, p: prior_for("flipud"), rng=np.random.default_rng(0),
+    )
+    assert found.solved and len(found.program) == 1
+    # Verify simplify_program merges two split steps into a single 'all' step.
+    a = np.array([[0, 1, 0, 2, 0]])
+    b = np.array([[0, 3, 0, 3, 0]])
+    s_env = ProgramEnv([(a, b)], names=["green_recolor"], max_steps=3)
+    p0 = s_env.start()
+    act1 = Action("green_recolor", 2, "left")
+    p1 = s_env.apply(p0, act1)
+    act2 = Action("green_recolor", 2, "right")
+    p2 = s_env.apply(p1, act2)
+    assert s_env.solved(p2)
+    simplified = simplify_program(s_env, [(p0, act1), (p1, act2)])
+    assert len(simplified) == 1 and simplified[0][1] == Action("green_recolor", 2, "all")

@@ -59,7 +59,7 @@ nothing.
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
-| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`) and copies of one object at another (`rl/copies.py`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`, `progressive_beam_search`, `two_phase_search`), extended to shape-changing tasks by `rl/shape_programs.py` (`search_shape_program`), guided by `rl/program_policy.py` (`ProgramPriorNet` with optional 2D CNN spatial encoder, trained by `scripts/train_program_prior.py`) |
+| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`), copies of one object at another (`rl/copies.py`), and relational marker-recolouring (`RELATIONAL_NAMES`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`, `progressive_beam_search`, `best_first_search`, `two_phase_search`, `simplify_program`), extended to shape-changing tasks by `rl/shape_programs.py` (`search_shape_program`), guided by `rl/program_policy.py` (`ProgramPriorNet` with optional 2D CNN spatial encoder, trained by `scripts/train_program_prior.py`) |
 | the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
@@ -250,7 +250,7 @@ graph TD
   data["data (9)"]
   orchestration["orchestration (23)"]
   rl["rl (26)"]
-  scripts["scripts (31)"]
+  scripts["scripts (32)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
   tests["tests (113)"]
@@ -258,20 +258,20 @@ graph TD
   tests -->|137| rl
   tests -->|48| subsymbolic
   tests -->|47| symbolic
-  tests -->|44| orchestration
+  tests -->|45| orchestration
   orchestration -->|32| subsymbolic
   scripts -->|29| rl
   tests -->|24| data
   rl -->|21| symbolic
   tests -->|15| scripts
   rl -->|14| data
-  scripts -->|13| data
+  scripts -->|14| data
   scripts -->|10| symbolic
   orchestration -->|8| rl
+  orchestration -->|8| symbolic
   scripts -->|8| subsymbolic
-  orchestration -->|7| symbolic
+  scripts -->|6| orchestration
   orchestration -->|5| data
-  scripts -->|5| orchestration
   data -->|3| rl
   rl -->|3| utils
   subsymbolic -->|2| symbolic
@@ -292,7 +292,7 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 14 |
+| `data.datasets.splits` | 15 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -302,7 +302,7 @@ graph TD
 | `orchestration.data_requests` | 3 |
 | `orchestration.elicit_trace_needs` | 1 |
 | `orchestration.feedback` | 4 |
-| `orchestration.graph` | 12 |
+| `orchestration.graph` | 13 |
 | `orchestration.hierarchy` | 7 |
 | `orchestration.llm_only` | 5 |
 | `orchestration.llm_orchestrator` | 2 |
@@ -340,6 +340,7 @@ graph TD
 | `rl.strokes` | 4 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
+| `scripts.benchmark_summary` | 0 |
 | `scripts.check_invariants` | 0 |
 | `scripts.compare_llm_arms` | 0 |
 | `scripts.compare_reward_approaches` | 2 |
@@ -364,7 +365,7 @@ graph TD
 | `scripts.search_budget` | 0 |
 | `scripts.search_census` | 0 |
 | `scripts.solved_by_source` | 0 |
-| `scripts.source_answers` | 0 |
+| `scripts.source_answers` | 1 |
 | `scripts.stroke_census` | 0 |
 | `scripts.symbolic_coverage` | 3 |
 | `scripts.sync_llm_kit` | 0 |

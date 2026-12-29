@@ -439,3 +439,24 @@ class TestNewPrimitives:
         env = ProgramEnv([(g, g)], names=["shift_clip_W"])
         out = env.run([Action("shift_clip_W", 1, "all")], g)
         assert np.array_equal(out, grid("440", "000", "000"))
+
+    def test_relational_recolor_by_nearest_and_by_shape_match(self):
+        # Two 1-cell grey (5) markers near a red (2) and a blue (1) object.
+        g = grid(
+            "2205000",
+            "0000011",
+            "0000005",
+        )
+        env = ProgramEnv([(g, g)], names=["recolor_by_nearest", "recolor_by_shape_match"])
+        out = env.run([Action("recolor_by_nearest", 2, "colour_5", "many_cells")], g)
+        assert np.array_equal(out, grid("2202000", "0000011", "0000001"))
+
+        # Shape match: a 2x1 grey bar matches the 2x1 green bar, while a 1x2 grey bar matches the 1x2 red bar.
+        g2 = grid(
+            "300050",
+            "300050",
+            "000000",
+            "220550",
+        )
+        out2 = env.run([Action("recolor_by_shape_match", 2, "colour_5", "all")], g2)
+        assert np.array_equal(out2, grid("300030", "300030", "000000", "220220"))

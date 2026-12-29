@@ -37,7 +37,15 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from rl.program_env import ProgramEnv
-from rl.program_search import Found, answers, beam_search, progressive_beam_search, two_phase_search
+from rl.program_search import (
+    Found,
+    answers,
+    beam_search,
+    best_first_search,
+    progressive_beam_search,
+    simplify_program,
+    two_phase_search,
+)
 from rl.search_hints import output_colours
 from symbolic.cell_features import background as background_of
 from symbolic.grid_transforms import TRANSFORMS, transformed
@@ -555,10 +563,16 @@ def search_shape_program(
 
     def run_env(env: ProgramEnv, budget_s: float) -> Found:
         if search_kind == "progressive":
-            return progressive_beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
-        if search_kind == "two_phase":
-            return two_phase_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
-        return beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+            f = progressive_beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+        elif search_kind == "best_first":
+            f = best_first_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+        elif search_kind == "two_phase":
+            f = two_phase_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+        else:
+            f = beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+        if f.solved:
+            f.path = simplify_program(env, f.path)
+        return f
 
     if all(i.shape == o.shape for i, o in norm_pairs):
         env = ProgramEnv(norm_pairs, test_inputs=norm_tests, max_steps=max_steps,

@@ -179,6 +179,24 @@ class TestTheOrderOfTrust:
         assert res["solution"] is not None and np.array_equal(res["solution"], out1)
         assert res["module_results"]["source"] == "program"
 
+    def test_live_symbolic_dispatch_with_transformed_rules_solves_cell_rule_task(self):
+        from orchestration.graph import make_module_dispatch_fn
+        from rl.arc_task import ARCSubtask, ARCTask
+
+        # Constant flip_columns + colour swap 1->2: not solved by mixer/upscale/color_restore,
+        # but solved cleanly by transformed_rules within cost <= 5.
+        inp1 = np.array([[0, 1, 0], [1, 0, 0], [0, 0, 1]])
+        out1 = np.where(inp1[:, ::-1] == 1, 2, 0)
+        inp2 = np.array([[1, 1, 0], [0, 0, 1], [1, 0, 0]])
+        out2 = np.where(inp2[:, ::-1] == 1, 2, 0)
+        test_in = np.array([[0, 0, 1], [1, 1, 0], [0, 1, 0]])
+        expected = np.where(test_in[:, ::-1] == 1, 2, 0)
+        task = ARCTask("rule_t", [ARCSubtask("r0", inp1, out1), ARCSubtask("r1", inp2, out2)], test_in, expected)
+        dispatch_fn = make_module_dispatch_fn(include_rules=True, rule_cost_limit=5.0, rule_seconds=10.0)
+        result = solve(task, Verifier(False), dispatch_fn, Handle(late=None))
+        assert result["accepted_source"] == "symbolic"
+        assert np.array_equal(np.asarray(result["solution"]), expected)
+
 
 class TestTheModelIsCheckedNotTrusted:
     def test_the_second_model_is_asked_about_the_grid_the_text_reads_as(self, arc_task):

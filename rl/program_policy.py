@@ -392,22 +392,26 @@ class ProgramPriorNet(nn.Module):
     priors and value from `position_features` (and `position_spatial`)."""
 
     def __init__(self, state_dim: int = STATE_DIM, hidden: int = 128, dropout: float = 0.15,
-                 use_spatial: bool = False):
+                 use_spatial: bool = False, families: Tuple[str, ...] = FAMILIES,
+                 levels: Tuple[Level, ...] = ALL_LEVELS, selectors: Tuple[str, ...] = SELECTOR_NAMES):
         super().__init__()
         self.state_dim = state_dim
         self.hidden = hidden
         self.use_spatial = use_spatial
+        self.families = tuple(families)
+        self.levels = tuple(levels)
+        self.selectors = tuple(selectors)
         self.norm = nn.LayerNorm(state_dim)
         self.fc1 = nn.Linear(state_dim, hidden)
         self.spatial_enc = _SpatialEncoder(hidden) if use_spatial else None
         self.fc2 = nn.Linear(hidden, hidden)
         self.drop = nn.Dropout(dropout)
-        self.family_head = nn.Linear(hidden, len(FAMILIES))
+        self.family_head = nn.Linear(hidden, len(self.families))
         self.direction_head = nn.Linear(hidden, len(DIRECTIONS))
         self.behind_head = nn.Linear(hidden, N_BEHIND)
-        self.level_head = nn.Linear(hidden, len(ALL_LEVELS))
-        self.first_head = nn.Linear(hidden, len(SELECTOR_NAMES))
-        self.second_head = nn.Linear(hidden, len(SELECTOR_NAMES))
+        self.level_head = nn.Linear(hidden, len(self.levels))
+        self.first_head = nn.Linear(hidden, len(self.selectors))
+        self.second_head = nn.Linear(hidden, len(self.selectors))
         self.paint_role_head = nn.Linear(hidden, N_PAINT_ROLES)
         self.value_head = nn.Linear(hidden, 1)
 
@@ -455,12 +459,12 @@ class ProgramPriorNet(nn.Module):
         val = float(out["value"].item())
         colour_to_role, removed_colours = position_colour_roles(env, position)
         return NodePrior(
-            family={name: float(p_fam[i]) for i, name in enumerate(FAMILIES)},
+            family={name: float(p_fam[i]) for i, name in enumerate(self.families)},
             direction={d: float(p_dir[i]) for i, d in enumerate(DIRECTIONS)},
             behind=(float(p_beh[0]), float(p_beh[1]), float(p_beh[2])),
-            level={lv: float(p_lvl[i]) for i, lv in enumerate(ALL_LEVELS)},
-            first={name: float(p_fst[i]) for i, name in enumerate(SELECTOR_NAMES)},
-            second={name: float(p_snd[i]) for i, name in enumerate(SELECTOR_NAMES)},
+            level={lv: float(p_lvl[i]) for i, lv in enumerate(self.levels)},
+            first={name: float(p_fst[i]) for i, name in enumerate(self.selectors)},
+            second={name: float(p_snd[i]) for i, name in enumerate(self.selectors)},
             value=val,
             paint_role=tuple(float(x) for x in p_pnt),
             colour_to_role=colour_to_role,
@@ -594,9 +598,9 @@ def save_prior(net: ProgramPriorNet, path: Path, metadata: Optional[dict] = None
         "state_dim": net.state_dim,
         "hidden": net.hidden,
         "use_spatial": net.use_spatial,
-        "families": FAMILIES,
-        "levels": ALL_LEVELS,
-        "selectors": SELECTOR_NAMES,
+        "families": net.families,
+        "levels": net.levels,
+        "selectors": net.selectors,
         "paint_roles": PAINT_ROLES,
         "metadata": metadata or {},
     }, path)
@@ -608,6 +612,9 @@ def load_prior(path: Path) -> ProgramPriorNet:
         state_dim=payload["state_dim"],
         hidden=payload["hidden"],
         use_spatial=payload.get("use_spatial", False),
+        families=payload.get("families", FAMILIES),
+        levels=payload.get("levels", ALL_LEVELS),
+        selectors=payload.get("selectors", SELECTOR_NAMES),
     )
     net.load_state_dict(payload["state_dict"])
     net.eval()

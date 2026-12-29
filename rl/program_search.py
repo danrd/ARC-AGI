@@ -24,6 +24,7 @@ takes about three times as long over a step.
 """
 from __future__ import annotations
 
+import heapq
 import itertools
 import math
 import time
@@ -205,10 +206,23 @@ def _by_prior(env: ProgramEnv, position: Position, prior, rng) -> Iterator[Actio
     if not families:
         return
     even = 1.0 / len(families)
+    unseen = min(prior.family.values()) if prior.family else even
+    # For `recolor` (follow_kind == 2), `wordings[2]` concatenates object wordings
+    # and background-region wordings (`REGION_LEVELS`). Splitting their log-probabilities
+    # with a minimum 0.25 share for regions prevents rare REGION_LEVELS from being
+    # crushed 20-50x below object wordings when filling enclosed cavities.
+    n_obj_wordings = len(wordings[0])
+    if len(wordings[2]) > n_obj_wordings and n_obj_wordings > 0:
+        obj_p = np.exp(words[2][:n_obj_wordings])
+        reg_p = np.exp(words[2][n_obj_wordings:])
+        reg_mass = max(float(reg_p.sum()), 0.25)
+        obj_scaled = (obj_p / max(float(obj_p.sum()), 1e-12)) * (1.0 - reg_mass)
+        reg_scaled = (reg_p / max(float(reg_p.sum()), 1e-12)) * reg_mass
+        words[2] = np.log(np.concatenate([obj_scaled, reg_scaled]))
     groups: List[Tuple[int, List[int]]] = []
     scores, of_group, of_words = [], [], []
     for family, members in families.items():
-        share = math.log(prior.family.get(family, even))
+        share = math.log(prior.family.get(family, unseen))
         member_own = np.log(_shares([prior.name_prior(env.names[i]) for i in members]))
         by_group: Dict[tuple, List[Tuple[float, int]]] = {}
         for i, own in zip(members, member_own):
@@ -334,23 +348,166 @@ def progressive_beam_search(
     return search.found
 
 
+def _transition_stats(env: ProgramEnv, before: Position, after: Position) -> Tuple[int, float, int]:
+    """`(broken_cells, broken_frac, main_fixed_colour)`:
+    counts cells that were right in `before` and became wrong in `after`, and
+    identifies the dominant target colour newly fixed by this transition (-1 if none)."""
+    broken = 0
+    frac = 0.0
+    fixed_hist = np.zeros(10, dtype=np.int64)
+    for sc_b, sc_a, tgt, dist in zip(before, after, env.targets, env._distance):
+        was_right = sc_b.grid == tgt
+        now_right = sc_a.grid == tgt
+        reg = int((was_right & ~now_right).sum())
+        broken += reg
+        frac += reg / max(dist, 1)
+        fixed = (~was_right) & now_right
+        if fixed.any():
+            fixed_hist += np.bincount(tgt[fixed], minlength=10)
+    main_col = int(fixed_hist.argmax()) if fixed_hist.any() else -1
+    return broken, frac / max(len(env.targets), 1), main_col
+
+
+def best_first_search(
+    env: ProgramEnv,
+    steps: Optional[int] = None,
+    seconds: Optional[float] = None,
+    chunk: int = 800,
+    max_per_colour: int = 1,
+    visit_decay: float = 0.08,
+    depth_penalty: float = 0.06,
+    value_weight: float = 0.10,
+    monotone_bonus: float = 0.45,
+    regression_penalty: float = 2.0,
+    root_every: int = 3,
+    max_depth: Optional[int] = None,
+    rng=None,
+    prior_fn=None,
+    on_step=None,
+) -> Found:
+    """Colour-diverse A*-style best-first search over `ProgramEnv`.
+
+    Expands nodes in prior-ordered chunks (`chunk` steps per pop) so large
+    grids reach depths 2-4 in seconds, advances the root periodically
+    (`root_every` pops), caps new children per `(parent, main_fixed_colour)`
+    so one majority colour cannot monopolize the frontier across multiple
+    stroke/contour families, decays a node's priority after each chunk
+    (`visit_decay`), and prefers monotone edits (`monotone_bonus`,
+    `regression_penalty`) with A* depth cost (`depth_penalty`).
+    """
+    rng = np.random.default_rng() if rng is None else rng
+    search = _Search(env, steps, seconds)
+    if search.found.solved:
+        return search.found
+    depth_limit = env.max_steps if max_depth is None else min(env.max_steps, max_depth)
+    root_pos = env.shared(search.start)
+    # Heap entries for depth >= 1: (-priority, tie_id, depth, chunks_done, _BeamEntry)
+    heap: List[tuple] = []
+    seq = itertools.count()
+    root_entry = _BeamEntry([], root_pos, 0.0, 0.0)
+    max_frontier = 96
+    pops = 0
+    parent_best_by_col: Dict[int, Dict[int, float]] = {}
+
+    def expand_chunk(entry: _BeamEntry, depth: int, chunks_done: int, is_root: bool) -> bool:
+        if entry.exhausted:
+            return False
+        if entry.steps_iter is None:
+            if prior_fn is None:
+                entry.steps_iter = _in_order(env, entry.position, None, rng)
+            else:
+                prior = prior_fn(env, entry.position)
+                entry.steps_iter = _by_prior(env, entry.position, prior, rng)
+        best_by_col = parent_best_by_col.setdefault(id(entry), {})
+        new_children: List[Tuple[float, int, _BeamEntry]] = []
+        taken = 0
+        while taken < chunk:
+            if search.over:
+                return True
+            action = next(entry.steps_iter, None)
+            if action is None:
+                entry.exhausted = True
+                env.forget(entry.position)
+                break
+            taken += 1
+            entry.expanded += 1
+            after = search.try_step(entry.path, entry.position, action)
+            if on_step is not None:
+                on_step(entry.position, action, entry.value, None if after is None else after[1])
+            if search.found.solved:
+                return True
+            if after is not None and depth + 1 < depth_limit:
+                pos, closeness = env.shared(after[0]), after[1]
+                if closeness <= entry.value + 1e-4:
+                    continue
+                broken, reg_frac, main_col = _transition_stats(env, entry.position, pos)
+                rank = closeness - regression_penalty * reg_frac - depth_penalty * (depth + 1)
+                if broken == 0:
+                    rank += monotone_bonus
+                if prior_fn is not None and value_weight > 0.0:
+                    rank = (1.0 - value_weight) * rank + value_weight * prior_fn(env, pos).value
+                child = _BeamEntry([*entry.path, (entry.position, action)], pos, closeness, rank)
+                new_children.append((rank, main_col, child))
+        new_children.sort(key=lambda item: -item[0])
+        col_added: Counter = Counter()
+        for rank, main_col, child in new_children:
+            if col_added[main_col] >= max_per_colour:
+                continue
+            prev_best = best_by_col.get(main_col, -math.inf)
+            if rank <= prev_best + 1e-4:
+                continue
+            best_by_col[main_col] = rank
+            col_added[main_col] += 1
+            heapq.heappush(heap, (-rank, next(seq), depth + 1, 0, child))
+        if not is_root and not entry.exhausted:
+            next_chunks = chunks_done + 1
+            re_prio = entry.score - visit_decay * next_chunks
+            heapq.heappush(heap, (-re_prio, next(seq), depth, next_chunks, entry))
+        return False
+
+    while (not root_entry.exhausted or heap) and not search.over:
+        if not root_entry.exhausted and (not heap or pops % root_every == 0):
+            if expand_chunk(root_entry, 0, 0, is_root=True):
+                if search.found.solved:
+                    search.found.path = simplify_program(env, search.found.path)
+                return search.found
+        elif heap:
+            _, _, depth, chunks_done, entry = heapq.heappop(heap)
+            if expand_chunk(entry, depth, chunks_done, is_root=False):
+                if search.found.solved:
+                    search.found.path = simplify_program(env, search.found.path)
+                return search.found
+        pops += 1
+        if len(heap) > max_frontier * 2:
+            heap.sort(key=lambda item: item[0])
+            for _, _, _, _, dropped in heap[max_frontier:]:
+                env.forget(dropped.position)
+            del heap[max_frontier:]
+            heapq.heapify(heap)
+    if search.found.solved:
+        search.found.path = simplify_program(env, search.found.path)
+    return search.found
+
+
 def two_phase_search(
     env: ProgramEnv,
     steps: Optional[int] = None,
     seconds: Optional[float] = None,
-    beam_fraction: float = 0.75,
+    beam_fraction: float = 0.50,
     width: int = 12,
-    prog_max_depth: int = 2,
+    prog_max_depth: int = 4,
     prog_schedule: Sequence[int] = (2500, 8000),
+    phase2: str = "best_first",
     rng=None,
     prior_fn=None,
     value_weight: float = 0.0,
     on_step=None,
 ) -> Found:
     """Breadth-first `beam_search` first (shortest-program-first for high @1
-    precision), falling back to depth-capped `progressive_beam_search` on the
-    remaining budget so large grids can still reach depths 2-3 without diving
-    into overfit depth-4 solutions."""
+    precision), falling back on the remaining budget to either colour-diverse
+    A* `best_first_search` (`phase2="best_first"`, default) or depth-capped
+    `progressive_beam_search` (`phase2="progressive"`), followed by MDL
+    `simplify_program` compression when solved."""
     if steps is None and seconds is None:
         raise ValueError("a search needs a budget, in steps or in seconds")
     rng = np.random.default_rng() if rng is None else rng
@@ -362,6 +519,7 @@ def two_phase_search(
         prior_fn=prior_fn, on_step=on_step,
     )
     if first.solved:
+        first.path = simplify_program(env, first.path)
         return first
     # If Phase 1 exhausted the whole space before hitting its budget, Phase 2 cannot help.
     hit_steps = p1_steps is not None and first.steps >= p1_steps
@@ -372,15 +530,21 @@ def two_phase_search(
     rem_secs = None if seconds is None else max(0.0, seconds - (time.process_time() - began))
     if (rem_steps is not None and rem_steps <= 0) or (rem_secs is not None and rem_secs <= 0.05):
         return first
-    second = progressive_beam_search(
-        env, steps=rem_steps, widths=(1, 4, 3), schedule=prog_schedule,
-        rng=rng, seconds=rem_secs, prior_fn=prior_fn, value_weight=value_weight,
-        on_step=on_step, max_depth=min(env.max_steps, prog_max_depth),
-    )
+    if phase2 == "best_first":
+        second = best_first_search(
+            env, steps=rem_steps, seconds=rem_secs, rng=rng, prior_fn=prior_fn,
+            max_depth=min(env.max_steps, prog_max_depth), on_step=on_step,
+        )
+    else:
+        second = progressive_beam_search(
+            env, steps=rem_steps, widths=(1, 4, 3), schedule=prog_schedule,
+            rng=rng, seconds=rem_secs, prior_fn=prior_fn, value_weight=value_weight,
+            on_step=on_step, max_depth=min(env.max_steps, prog_max_depth),
+        )
     winner = second if (second.solved or second.closeness > first.closeness) else first
     return Found(
         solved=winner.solved,
-        path=winner.path,
+        path=simplify_program(env, winner.path) if winner.solved else winner.path,
         closeness=winner.closeness,
         steps=first.steps + second.steps,
         seconds=time.process_time() - began,
@@ -663,6 +827,90 @@ def _expand(search: _Search, node: ProgramNode, names: NameRecord, tries: int, r
             node.children.append(child)
             return child
     return None
+
+
+#: General (non-positional, non-rank) selectors preferred by `simplify_program`
+#: when compressing or generalizing a solved program on the training pairs (MDL).
+GENERAL_SELECTORS: Tuple[str, ...] = (
+    "all", "with_hole", "without_hole", "fills_its_box", "not_its_box",
+    "single_colour", "multi_colour", "many_cells", "single_cell",
+    "touching_edge", "not_touching_edge", "horizontal", "vertical",
+)
+
+
+def _rebuild_path(env: ProgramEnv, program: Sequence[Action]) -> Optional[List[Tuple[Position, Action]]]:
+    """Run `program` from `env.start()` and return its `(position, action)` path if it solves every pair."""
+    pos = env.start()
+    path: List[Tuple[Position, Action]] = []
+    for act in program:
+        nxt = env.apply(pos, act)
+        if nxt is None:
+            return None
+        path.append((pos, act))
+        pos = nxt
+    return path if env.solved(pos) else None
+
+
+def simplify_program(env: ProgramEnv, path: List[Tuple[Position, Action]]) -> List[Tuple[Position, Action]]:
+    """Minimum-Description-Length compression of a solved program on the training pairs.
+
+    Never reads the test grid. In order:
+    1. Drops any redundant step whose removal still closes every training pair.
+    2. Merges two steps with the same `action.name` into a single step with a
+       general selector (`GENERAL_SELECTORS`, starting with `'all'`).
+    3. Replaces brittle selectors (e.g. `bottom`, `not_largest`) with the most
+       general selector that still closes every training pair.
+    """
+    if not path:
+        return path
+    prog = [act for _, act in path]
+    changed = True
+    while changed:
+        changed = False
+        # 1. Drop redundant step
+        for i in range(len(prog)):
+            cand = prog[:i] + prog[i + 1:]
+            if cand and _rebuild_path(env, cand) is not None:
+                prog = cand
+                changed = True
+                break
+        if changed:
+            continue
+        # 2. Merge two steps sharing the same action.name (adjacent or separated)
+        for i in range(len(prog)):
+            for j in range(i + 1, len(prog)):
+                if prog[i].name != prog[j].name or prog[i].second is not None or prog[j].second is not None:
+                    continue
+                for sel in GENERAL_SELECTORS:
+                    for lv in (prog[i].level, prog[j].level):
+                        merged = prog[:i] + [Action(prog[i].name, lv, sel, None)] + prog[i + 1:j] + prog[j + 1:]
+                        if _rebuild_path(env, merged) is not None:
+                            prog = merged
+                            changed = True
+                            break
+                    if changed:
+                        break
+                if changed:
+                    break
+            if changed:
+                break
+        if changed:
+            continue
+        # 3. Generalize any non-general selector on a 1-object action
+        for i, act in enumerate(prog):
+            if act.second is not None:
+                continue
+            cur_rank = GENERAL_SELECTORS.index(act.first) if act.first in GENERAL_SELECTORS else len(GENERAL_SELECTORS)
+            for idx, sel in enumerate(GENERAL_SELECTORS[:cur_rank]):
+                cand = prog[:i] + [Action(act.name, act.level, sel, None)] + prog[i + 1:]
+                if _rebuild_path(env, cand) is not None:
+                    prog = cand
+                    changed = True
+                    break
+            if changed:
+                break
+    rebuilt = _rebuild_path(env, prog)
+    return rebuilt if rebuilt is not None else path
 
 
 def answers(env: ProgramEnv, path, grid, limit: int = 200) -> List[np.ndarray]:

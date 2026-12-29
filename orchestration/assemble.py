@@ -204,7 +204,13 @@ def assemble(options: OrchestrationOptions, module, verify: Callable[[Any, np.nd
     if options.refine_rounds and options.refine_rounds > 1:
         solver = RefiningModule(solver, rounds=options.refine_rounds, verify=verdict, parse=parse, tracer=tracer)
 
-    dispatch = make_module_dispatch_fn(symbolic_module=symbolic_module, subsymbolic_module=solver)
+    dispatch = make_module_dispatch_fn(
+        symbolic_module=symbolic_module,
+        subsymbolic_module=solver,
+        include_rules=options.symbolic_rules,
+        rule_cost_limit=options.rule_cost_limit,
+        rule_seconds=options.rule_seconds,
+    )
     dispatch = timed_dispatch(dispatch, tracer)
     if agent_factory is not None:
         dispatch = with_role(dispatch)

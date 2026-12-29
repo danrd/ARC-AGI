@@ -59,6 +59,11 @@ TURNS = {"flipud": np.flipud, "fliplr": np.fliplr, "rotate90": lambda box: np.ro
 SHIFT_CLIP_STEPS = {"shift_clip_N": (-1, 0), "shift_clip_S": (1, 0), "shift_clip_E": (0, 1), "shift_clip_W": (0, -1)}
 SHIFT_CLIP_NAMES = tuple(SHIFT_CLIP_STEPS)
 
+#: Relational marker-transfer transforms (enabled alongside `copies=True`):
+#: recolour each object in `first` to the main colour of its nearest or
+#: shape-matching partner in `second`.
+RELATIONAL_NAMES = ("recolor_by_nearest", "recolor_by_shape_match")
+
 
 def turned(grid, obj, turn, background: int) -> Optional[np.ndarray]:
     """`grid` with the object turned inside its own box, None if it would
@@ -311,12 +316,13 @@ class ProgramEnv(gymnasium.Env):
             if inp.shape != out.shape:
                 raise ValueError(f"no action changes a grid's shape, and a pair goes from {inp.shape} to {out.shape}")
         self.names = list(names) if names is not None else \
-            self.vocabulary(test_inputs) + (list(COPY_NAMES) if copies else [])
+            self.vocabulary(test_inputs) + (list(COPY_NAMES) + list(RELATIONAL_NAMES) if copies else [])
         self._index = {name: i for i, name in enumerate(self.names)}
         self.max_steps = max_steps
         self._strokes = {name: parse_stroke(name) for name in self.names}
         self._copies = set(COPY_NAMES).intersection(self.names)
-        self._two = {name: name in self._copies or self._strokes[name] is None
+        self._relational = set(RELATIONAL_NAMES).intersection(self.names)
+        self._two = {name: name in self._copies or name in self._relational or self._strokes[name] is None
                      and parse_name(name)[0] in TWO_OBJECTS_ACTION_TYPES for name in self.names}
         self.levels: Tuple[Level, ...] = LEVELS + REGION_LEVELS if regions else LEVELS
         #: The names that work on a patch of background, and what they paint.
@@ -431,6 +437,8 @@ class ProgramEnv(gymnasium.Env):
                     if 0 <= nr < h and 0 <= nc < w:
                         after[nr, nc] = scene.grid[r, c]
             return after
+        if action.name in self._relational:
+            return self._apply_relational(scene, action, first)
         if self.reuse and action.name not in self._copies:
             return self._reused(scene, action, first)
         slots = self._slots(scene, action, first)
@@ -440,6 +448,46 @@ class ProgramEnv(gymnasium.Env):
             pieces = scene.pieces(action.level)
             return copied(scene.grid, action.name, [(pieces[i], pieces[j]) for i, j in slots])
         return self._transformed(scene, action.name, action.level, slots)
+
+    def _apply_relational(self, scene: Scene, action: Action, first: Tuple[int, ...]) -> Optional[np.ndarray]:
+        """Recolour each object in `first` using the colour of a related partner in `second`."""
+        second = scene.pick(action.level, action.second)
+        if not second:
+            return None
+        pieces = scene.pieces(action.level)
+        after = scene.grid.copy()
+        changed = False
+        if action.name == "recolor_by_nearest":
+            for i in first:
+                src = pieces[i]
+                si = 0.5 * (src.min_i + src.max_i)
+                sj = 0.5 * (src.min_j + src.max_j)
+                best_d, best_col, tied = float("inf"), None, False
+                for j in second:
+                    if j == i:
+                        continue
+                    dst = pieces[j]
+                    di = 0.5 * (dst.min_i + dst.max_i) - si
+                    dj = 0.5 * (dst.min_j + dst.max_j) - sj
+                    d = di * di + dj * dj
+                    if d < best_d - 1e-9:
+                        best_d, best_col, tied = d, dst.main_colour, False
+                    elif abs(d - best_d) <= 1e-9 and dst.main_colour != best_col:
+                        tied = True
+                if best_col is not None and not tied:
+                    after[tuple(zip(*src.coords))] = best_col
+                    changed = True
+        elif action.name == "recolor_by_shape_match":
+            by_shape: Dict[tuple, set] = {}
+            for j in second:
+                by_shape.setdefault(pieces[j].shape, set()).add((j, pieces[j].main_colour))
+            for i in first:
+                src = pieces[i]
+                partners = {col for j, col in by_shape.get(src.shape, ()) if j != i}
+                if len(partners) == 1:
+                    after[tuple(zip(*src.coords))] = next(iter(partners))
+                    changed = True
+        return after if changed else None
 
     def _slots(self, scene, action, first) -> Optional[List[Tuple[int, int]]]:
         """The objects of each run of a transform, by number; None if there

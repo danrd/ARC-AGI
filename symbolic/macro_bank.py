@@ -1,0 +1,138 @@
+"""Gradient-free, human-readable experience bank of verified compositions.
+
+Stores abstractions that have already passed strict generalization checks on
+previous tasks (without ever storing dataset answers or training neural weights):
+
+1. `grid_macros`: verified multi-step whole-grid transform compositions such as
+   `"crop_content->rot90"` or `"panel_xor->flip_columns"` (`LOO == 1.0`).
+2. `program_macros`: colour-abstracted multi-step RL action templates
+   `[(family, level, first, second), ...]` promoted only from programs that
+   passed `is_general_program` (`brittle == 0` / low MDL).
+
+Cold start (`MacroBank()`) is empty so every task remains completely
+independent of any dataset; populated banks only accelerate search priority.
+"""
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+
+@dataclass
+class GridMacro:
+    """One verified composite whole-grid transform (e.g. `'crop_content->rot90'`)."""
+    name: str
+    hits: int = 1
+    mean_cost: float = 0.0
+
+
+@dataclass
+class ProgramMacro:
+    """One colour-abstracted multi-step action template."""
+    steps: Tuple[Tuple[str, str, str, Optional[str]], ...]  # (family, str(level), first, second)
+    hits: int = 1
+    mean_mdl: float = 0.0
+
+    @property
+    def key(self) -> str:
+        return " -> ".join(
+            f"{fam}({lv},{first}" + (f",{second})" if second is not None else ")")
+            for fam, lv, first, second in self.steps
+        )
+
+
+@dataclass
+class MacroBank:
+    """Serializable, gradient-free library of verified cross-task compositions."""
+    grid_macros: Dict[str, GridMacro] = field(default_factory=dict)
+    program_macros: Dict[str, ProgramMacro] = field(default_factory=dict)
+
+    def record_grid_macro(self, transform_name: str, cost: float, loo_rate: float = 1.0) -> bool:
+        """Promote a verified composite whole-grid transform (`"a->b"`) into the bank."""
+        if "->" not in transform_name or loo_rate < 1.0 - 1e-9:
+            return False
+        prev = self.grid_macros.get(transform_name)
+        if prev is None:
+            self.grid_macros[transform_name] = GridMacro(transform_name, hits=1, mean_cost=round(cost, 4))
+        else:
+            n = prev.hits + 1
+            prev.mean_cost = round((prev.mean_cost * prev.hits + cost) / n, 4)
+            prev.hits = n
+        return True
+
+    def record_program_macro(
+        self,
+        steps: Sequence[Tuple[str, object, str, Optional[str]]],
+        mdl: float,
+        general_ok: bool = True,
+    ) -> bool:
+        """Promote a colour-abstracted multi-step program template (`len >= 2`) if verified general."""
+        if not general_ok or len(steps) < 2:
+            return False
+        norm = tuple((str(fam), str(lv), str(first), None if second is None else str(second))
+                     for fam, lv, first, second in steps)
+        macro = ProgramMacro(steps=norm, hits=1, mean_mdl=round(mdl, 4))
+        key = macro.key
+        prev = self.program_macros.get(key)
+        if prev is None:
+            self.program_macros[key] = macro
+        else:
+            n = prev.hits + 1
+            prev.mean_mdl = round((prev.mean_mdl * prev.hits + mdl) / n, 4)
+            prev.hits = n
+        return True
+
+    def top_grid_macros(self, limit: int = 16) -> List[str]:
+        """Most frequently verified composite transforms, highest hit count first."""
+        ranked = sorted(self.grid_macros.values(), key=lambda m: (-m.hits, m.mean_cost, m.name))
+        return [m.name for m in ranked[:limit]]
+
+    def family_boosts(self, strength: float = 0.35) -> Dict[str, float]:
+        """Multiplicative search-priority boosts (`>= 1.0`) per action family from verified templates."""
+        counts: Dict[str, int] = {}
+        for macro in self.program_macros.values():
+            for fam, _, _, _ in macro.steps:
+                counts[fam] = counts.get(fam, 0) + macro.hits
+        return {fam: 1.0 + strength * math.log1p(cnt) for fam, cnt in counts.items()}
+
+    def to_dict(self) -> Dict[str, object]:
+        return {
+            "grid_macros": [
+                {"name": m.name, "hits": m.hits, "mean_cost": m.mean_cost}
+                for m in sorted(self.grid_macros.values(), key=lambda x: (-x.hits, x.name))
+            ],
+            "program_macros": [
+                {"steps": [list(s) for s in m.steps], "hits": m.hits, "mean_mdl": m.mean_mdl}
+                for m in sorted(self.program_macros.values(), key=lambda x: (-x.hits, x.key))
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Dict[str, object]) -> "MacroBank":
+        bank = cls()
+        for row in payload.get("grid_macros", ()) or ():
+            gm = GridMacro(name=str(row["name"]), hits=int(row.get("hits", 1)),
+                           mean_cost=float(row.get("mean_cost", 0.0)))
+            bank.grid_macros[gm.name] = gm
+        for row in payload.get("program_macros", ()) or ():
+            steps = tuple((str(s[0]), str(s[1]), str(s[2]), None if s[3] is None else str(s[3]))
+                          for s in row["steps"])
+            pm = ProgramMacro(steps=steps, hits=int(row.get("hits", 1)),
+                              mean_mdl=float(row.get("mean_mdl", 0.0)))
+            bank.program_macros[pm.key] = pm
+        return bank
+
+    def save(self, path: Path) -> None:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(self.to_dict(), indent=1) + "\n", encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> "MacroBank":
+        p = Path(path)
+        if not p.exists():
+            return cls()
+        return cls.from_dict(json.loads(p.read_text(encoding="utf-8")))

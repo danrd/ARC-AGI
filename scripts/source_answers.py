@@ -70,8 +70,10 @@ def _rule_answer(task_id, split=SPLIT, dataset="ARC"):
     rule_search.RELATIONAL = True
     challenges, _ = load_split(split, dataset)
     challenge = challenges[task_id]
-    found = transformed_rules.candidates(challenge["train"], np.asarray(challenge["test"][0]["input"]),
-                                         ("core", "rich", "rich_ext"), 400.0)
+    found = transformed_rules.checked_candidates(
+        challenge["train"], np.asarray(challenge["test"][0]["input"]),
+        ("core", "rich", "rich_ext"), seconds=15.0, extended=True, compose_d4=True,
+    )
     guesses = transformed_rules.attempts(found) if found else []
     return task_id, (guesses[0].tolist(), found[0].cost) if guesses else None
 
@@ -111,8 +113,12 @@ def _program_one(args):
 
     pairs = [(p["input"], p["output"]) for p in challenge["train"]]
     test_ins = [np.asarray(t["input"]) for t in challenge["test"]]
-    prior_fn = (None if _PROGRAM_PRIOR is None
-                else (lambda e, p: _PROGRAM_PRIOR.predict(e, p, temperature=1.2, floor=0.05)))
+    if _PROGRAM_PRIOR is None:
+        from rl.zero_shot_prior import task_diff_prior
+
+        prior_fn = task_diff_prior
+    else:
+        prior_fn = lambda e, p: _PROGRAM_PRIOR.predict(e, p, temperature=1.2, floor=0.05)  # noqa: E731
     found = search_shape_program(
         pairs, test_inputs=test_ins, seconds=seconds, max_steps=4, search_kind=search_kind,
         rng=np.random.default_rng(seed), prior_fn=prior_fn, regions=True, copies=True, reuse=True,

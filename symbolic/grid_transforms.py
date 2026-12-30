@@ -5,12 +5,22 @@ shape. Many of the rest are a rearrangement - the grid turned, mirrored, cut to 
 followed by a recolouring that a cell rule can say. `TRANSFORMS` is that first step; symbolic.transformed_rules puts
 the rule search after it.
 """
-from typing import Callable, Dict, Optional
+from collections import Counter
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy import ndimage
 
 from symbolic.cell_features import background
+
+#: Maximum grid side produced by any expanding whole-grid transform (ARC grids <= 30x30).
+MAX_SIDE = 30
+
+
+def _bounded(out: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    if out is None or out.size == 0 or out.shape[0] > MAX_SIDE or out.shape[1] > MAX_SIDE:
+        return None
+    return np.ascontiguousarray(out)
 
 
 def box(mask: np.ndarray) -> Optional[tuple]:
@@ -136,7 +146,124 @@ def combined(grid, vertical: bool, how: str):
     return np.where(~a & ~b, (bg + 1) % 10, bg)
 
 
-#: name -> function of a grid. Applying one never changes its argument.
+def mirror_odd(grid: np.ndarray, horizontal: bool, vertical: bool, flip_first: bool = False) -> Optional[np.ndarray]:
+    """Mirror a grid sharing its border row/column (produces 2w-1 or 2h-1)."""
+    out = grid
+    if horizontal:
+        if out.shape[1] < 2:
+            return None
+        out = np.hstack([out[:, :0:-1], out]) if flip_first else np.hstack([out, out[:, -2::-1]])
+    if vertical:
+        if out.shape[0] < 2:
+            return None
+        out = np.vstack([out[:0:-1, :], out]) if flip_first else np.vstack([out, out[-2::-1, :]])
+    return _bounded(out)
+
+
+def rot_tile_2x2(grid: np.ndarray, ccw: bool = False) -> Optional[np.ndarray]:
+    if grid.shape[0] != grid.shape[1] or grid.shape[0] * 2 > MAX_SIDE:
+        return None
+    k1, k3 = (1, 3) if ccw else (3, 1)
+    top = np.hstack([grid, np.rot90(grid, k1)])
+    bot = np.hstack([np.rot90(grid, k3), np.rot90(grid, 2)])
+    return _bounded(np.vstack([top, bot]))
+
+
+def fractal_tile(grid: np.ndarray, invert: bool = False) -> Optional[np.ndarray]:
+    """Replace every foreground (or background, if `invert`) cell with a copy of `grid`."""
+    h, w = grid.shape
+    if h * h > MAX_SIDE or w * w > MAX_SIDE or min(h, w) < 2:
+        return None
+    bg = background(grid)
+    mask = (grid == bg) if invert else (grid != bg)
+    out = np.full((h * h, w * w), bg, dtype=grid.dtype)
+    for r, c in zip(*np.nonzero(mask)):
+        out[r * h:(r + 1) * h, c * w:(c + 1) * w] = grid
+    return _bounded(out)
+
+
+def divider_panels(grid: np.ndarray) -> Optional[List[np.ndarray]]:
+    """Split `grid` into equal-sized panels separated by uniform full-row/col divider lines."""
+    h, w = grid.shape
+    if max(h, w) < 3:
+        return None
+    bg = background(grid)
+    row_unif = [int(grid[r, 0]) for r in range(h) if np.all(grid[r] == grid[r, 0])]
+    col_unif = [int(grid[0, c]) for c in range(w) if np.all(grid[:, c] == grid[0, c])]
+    candidates = [c for c in dict.fromkeys(row_unif + col_unif) if c != bg] or list(dict.fromkeys(row_unif + col_unif))
+    for sep in candidates:
+        row_seps = [r for r in range(h) if np.all(grid[r] == sep)]
+        col_seps = [c for c in range(w) if np.all(grid[:, c] == sep)]
+
+        def spans(length: int, cuts: List[int]) -> List[Tuple[int, int]]:
+            out, prev = [], 0
+            for cut in cuts:
+                if cut > prev:
+                    out.append((prev, cut))
+                prev = cut + 1
+            if prev < length:
+                out.append((prev, length))
+            return out
+
+        r_spans = spans(h, row_seps)
+        c_spans = spans(w, col_seps)
+        if len(r_spans) * len(c_spans) < 2:
+            continue
+        r_lens = {b - a for a, b in r_spans}
+        c_lens = {b - a for a, b in c_spans}
+        if len(r_lens) != 1 or len(c_lens) != 1:
+            continue
+        if next(iter(r_lens)) == h and next(iter(c_lens)) == w:
+            continue
+        return [grid[r0:r1, c0:c1] for r0, r1 in r_spans for c0, c1 in c_spans]
+    return None
+
+
+def panel_op(grid: np.ndarray, how: str) -> Optional[np.ndarray]:
+    panels = divider_panels(grid)
+    if not panels:
+        return None
+    bg = background(grid)
+    if how == "or":
+        out = np.full_like(panels[0], bg)
+        for p in panels:
+            mask = (out == bg) & (p != bg)
+            out[mask] = p[mask]
+        return _bounded(out)
+    if how == "and":
+        fg_all = np.ones(panels[0].shape, dtype=bool)
+        for p in panels:
+            fg_all &= (p != bg)
+        return _bounded(np.where(fg_all, panels[0], bg))
+    if how == "xor":
+        counts = sum((p != bg).astype(int) for p in panels)
+        out = np.full_like(panels[0], bg)
+        for p in panels:
+            mask = (counts == 1) & (p != bg)
+            out[mask] = p[mask]
+        return _bounded(out)
+    if how == "odd":
+        keys = [p.tobytes() for p in panels]
+        freq = Counter(keys)
+        alone = [p for p, k in zip(panels, keys) if freq[k] == 1]
+        return _bounded(alone[0]) if len(alone) == 1 else None
+    if how == "most_fg":
+        scores = [int((p != bg).sum()) for p in panels]
+        best = max(scores)
+        return _bounded(panels[scores.index(best)]) if scores.count(best) == 1 else None
+    if how == "least_fg":
+        scores = [int((p != bg).sum()) for p in panels]
+        best = min(scores)
+        return _bounded(panels[scores.index(best)]) if scores.count(best) == 1 else None
+    return None
+
+
+#: Non-identity dihedral D4 symmetry transforms (used for 2-step `base->D4` composition).
+D4_NAMES: Tuple[str, ...] = (
+    "rot90", "rot180", "rot270", "flip_rows", "flip_columns", "transpose", "anti_transpose",
+)
+
+#: name -> function of a grid (the 46 base Core Knowledge transforms). Applying one never changes its argument.
 TRANSFORMS: Dict[str, Callable[[np.ndarray], Optional[np.ndarray]]] = {
     "identity": lambda g: g,
     "rot90": lambda g: np.rot90(g, 1),
@@ -179,8 +306,49 @@ for _axis, _vertical in (("side", False), ("stack", True)):
     for _how in ("or_first", "or_second", "and", "xor", "nor"):
         TRANSFORMS[f"{_axis}_{_how}"] = (lambda g, v=_vertical, h=_how: combined(g, v, h))
 
+#: Extended Core Knowledge whole-grid transforms shared identically by `symbolic` and `rl`.
+EXTENDED_TRANSFORMS: Dict[str, Callable[[np.ndarray], Optional[np.ndarray]]] = {
+    "tile_1x3": lambda g: _bounded(np.tile(g, (1, 3))),
+    "tile_3x1": lambda g: _bounded(np.tile(g, (3, 1))),
+    "tile_2x3": lambda g: _bounded(np.tile(g, (2, 3))),
+    "tile_3x2": lambda g: _bounded(np.tile(g, (3, 2))),
+    "mirror_left": lambda g: _bounded(np.hstack([g[:, ::-1], g])),
+    "mirror_up": lambda g: _bounded(np.vstack([g[::-1], g])),
+    "mirror_left_up": lambda g: _bounded(np.vstack([np.hstack([g[::-1, ::-1], g[::-1]]), np.hstack([g[:, ::-1], g])])),
+    "mirror_odd_right": lambda g: mirror_odd(g, True, False, False),
+    "mirror_odd_left": lambda g: mirror_odd(g, True, False, True),
+    "mirror_odd_down": lambda g: mirror_odd(g, False, True, False),
+    "mirror_odd_up": lambda g: mirror_odd(g, False, True, True),
+    "mirror_odd_both": lambda g: mirror_odd(g, True, True, False),
+    "rot_tile_2x2": lambda g: rot_tile_2x2(g, ccw=False),
+    "rot_tile_2x2_ccw": lambda g: rot_tile_2x2(g, ccw=True),
+    "fractal_tile": lambda g: fractal_tile(g, invert=False),
+    "fractal_tile_inv": lambda g: fractal_tile(g, invert=True),
+    "trim_2": lambda g: _bounded(g[2:-2, 2:-2]) if min(g.shape) > 4 else None,
+    "panel_or": lambda g: panel_op(g, "or"),
+    "panel_and": lambda g: panel_op(g, "and"),
+    "panel_xor": lambda g: panel_op(g, "xor"),
+    "panel_odd": lambda g: panel_op(g, "odd"),
+    "panel_most_fg": lambda g: panel_op(g, "most_fg"),
+    "panel_least_fg": lambda g: panel_op(g, "least_fg"),
+}
+
+#: Single-source-of-truth whole-grid transform registry shared by `symbolic` and `rl`.
+ALL_TRANSFORMS: Dict[str, Callable[[np.ndarray], Optional[np.ndarray]]] = {
+    **TRANSFORMS,
+    **EXTENDED_TRANSFORMS,
+}
+
 
 def transformed(name: str, grid) -> Optional[np.ndarray]:
-    """`grid` after the named transformation, or None when it does not apply to this grid or gives an empty one."""
-    out = TRANSFORMS[name](np.asarray(grid))
-    return None if out is None or out.size == 0 else np.ascontiguousarray(out)
+    """`grid` after the named transformation (or `"a->b"` composition), or None when it does not apply
+    or produces an empty / oversized grid."""
+    cur: Optional[np.ndarray] = np.asarray(grid)
+    for part in name.split("->"):
+        fn = ALL_TRANSFORMS.get(part)
+        if fn is None or cur is None:
+            return None
+        cur = fn(cur)
+        if cur is None or cur.size == 0 or cur.shape[0] > MAX_SIDE or cur.shape[1] > MAX_SIDE:
+            return None
+    return np.ascontiguousarray(cur)

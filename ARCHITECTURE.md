@@ -45,6 +45,34 @@ reaches `rl` cost nothing at runtime, and moving the file would tidy the
 graph, break every notebook that imports it from its current home, and buy
 nothing.
 
+## Design principles & shared Core Knowledge kernel
+
+1. **Task independence (zero dataset-level training required):** every ARC
+   task is treated as an independent problem. Solving, verifying, and
+   generalizing a hypothesis (`checked_solve`, Leave-One-Out rule verification,
+   MDL / `is_general_program`, `controlled_llm`) work strictly within the
+   given task's training pairs, with zero dependency on dataset-wide gradient
+   training. Optional accumulated experience (a gradient-free `MacroBank` of
+   verified compositions, or an amortized search prior) may accelerate search
+   under tight time budgets, but must never be required for correctness or
+   generalization.
+2. **Shared Core Knowledge kernel (`symbolic` ↔ `rl`):** both the declarative
+   symbolic search (`symbolic/transformed_rules.py`) and the procedural RL
+   search (`rl/shape_programs.py`, `rl/program_env.py`) draw from the **same**
+   compact, human-interpretable Core Knowledge primitives:
+   - Whole-grid geometry & structure (`symbolic/grid_transforms.py`: D4
+     symmetries, scaling/tiling, mirroring, cropping/splitting, panel logic,
+     plus 2-step compositions `a->b`).
+   - Object segmentation & relational selectors (`symbolic/selectors.py`:
+     connected components, background regions, intrinsic/topological selectors).
+   - Task-level invariants (`symbolic/invariants.py`: shape, palette, symmetry,
+     change-density contracts shared with `orchestration/controlled_llm.py`).
+3. **Composition & gradient-free experience evolution:** capabilities beyond
+   the compact core come from *composing* core primitives within a task and
+   optionally promoting verified (LOO-consistent, low-MDL) compositions into a
+   reusable `symbolic/macro_bank.py` (`MacroBank`), rather than hand-coding
+   dataset-specific rules or fine-tuning models on benchmark splits.
+
 ## Where to look
 
 | you want | start at |
@@ -249,20 +277,20 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (24)"]
-  rl["rl (26)"]
+  rl["rl (27)"]
   scripts["scripts (33)"]
   subsymbolic["subsymbolic (15)"]
-  symbolic["symbolic (17)"]
-  tests["tests (114)"]
+  symbolic["symbolic (18)"]
+  tests["tests (115)"]
   utils["utils (3)"]
-  tests -->|140| rl
+  tests -->|144| rl
+  tests -->|50| symbolic
   tests -->|48| subsymbolic
-  tests -->|47| symbolic
   tests -->|46| orchestration
   orchestration -->|33| subsymbolic
-  scripts -->|32| rl
+  scripts -->|33| rl
   tests -->|24| data
-  rl -->|21| symbolic
+  rl -->|23| symbolic
   tests -->|16| scripts
   scripts -->|15| data
   rl -->|14| data
@@ -316,7 +344,7 @@ graph TD
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
-| `rl.action_structure` | 9 |
+| `rl.action_structure` | 10 |
 | `rl.arc_env` | 15 |
 | `rl.arc_hp_search` | 1 |
 | `rl.arc_task` | 47 |
@@ -331,16 +359,17 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 14 |
+| `rl.program_env` | 16 |
 | `rl.program_policy` | 7 |
-| `rl.program_search` | 14 |
+| `rl.program_search` | 16 |
 | `rl.rl_job` | 7 |
 | `rl.rl_module` | 7 |
 | `rl.search_hints` | 20 |
-| `rl.shape_programs` | 7 |
-| `rl.strokes` | 4 |
+| `rl.shape_programs` | 8 |
+| `rl.strokes` | 5 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
+| `rl.zero_shot_prior` | 3 |
 | `scripts.benchmark_summary` | 0 |
 | `scripts.check_invariants` | 0 |
 | `scripts.compare_llm_arms` | 0 |
@@ -392,14 +421,15 @@ graph TD
 | `symbolic.cell_features` | 6 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
-| `symbolic.grid_transforms` | 2 |
+| `symbolic.grid_transforms` | 3 |
 | `symbolic.invariants` | 6 |
+| `symbolic.macro_bank` | 2 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 9 |
+| `symbolic.selectors` | 10 |
 | `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
@@ -413,7 +443,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (21):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (23):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

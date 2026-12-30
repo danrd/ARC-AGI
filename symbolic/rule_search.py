@@ -318,11 +318,15 @@ def label_candidates(x, names, colours, targets):
     return out
 
 
+#: Tiny MDL tie-breaker favouring colour-invariant role labels (`src:feature`)
+#: over hardcoded colour literals (`abs:<c>`), so rules transfer to test grids
+#: with unseen or permuted colour palettes.
+ABS_LABEL_COST = 0.05
+
+
 def label_cost(label):
-    """Nothing, for a colour ("abs:") and for a role ("src:") alike, so a tie between them goes to the first label in
-    alphabetical order - the colour. Preferring the role, which is what carries over to a test whose colours are new,
-    changed no answer on the 47 training tasks it was tried on."""
-    return 0.0
+    """0.0 for a relational colour role (`src:`), `ABS_LABEL_COST` for a literal colour (`abs:`)."""
+    return ABS_LABEL_COST if label.startswith("abs:") else 0.0
 
 
 def colour_models(x, names, colours, targets, found, masks, keep=None,
@@ -360,8 +364,9 @@ def colour_models(x, names, colours, targets, found, masks, keep=None,
             has_must = _POPCOUNT[res_bits & must_b].sum(axis=1, dtype=np.int32) == n_must
             no_bad = ~(res_bits & not_a1_b).any(axis=1)
             fits = has_must & no_bad
+            lbl_extra = label_cost(first) + label_cost(second)
             for i in np.nonzero(fits)[0]:
-                models.append((found[i].cost, [(((int(i),),), first), (None, second)]))
+                models.append((found[i].cost + lbl_extra, [(((int(i),),), first), (None, second)]))
             supers = np.nonzero(has_must)[0][:150]
             if len(supers) >= 2:
                 sup_bad = res_bits[supers] & not_a1_b
@@ -371,7 +376,7 @@ def colour_models(x, names, colours, targets, found, masks, keep=None,
                     for k in np.nonzero(~rest_bad.any(axis=1))[0]:
                         b = int(supers[i + 1 + int(k)])
                         term = (a, b)
-                        models.append((term_cost(term, found), [((term,), first), (None, second)]))
+                        models.append((term_cost(term, found) + lbl_extra, [((term,), first), (None, second)]))
     # Three labels: a first one where an atom holds, then two split by another atom (single atoms only), e.g. the
     # nearest colour on the left, on the right, and a colour of its own between them.
     if len(models) < keep and (deadline is None or clock() <= deadline):

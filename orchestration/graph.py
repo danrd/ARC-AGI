@@ -117,10 +117,15 @@ class AgentState(TypedDict, total=False):
     history: Annotated[List[InteractionRecord], operator.add]
 
 
-def _dispatch_transformed_rules(task: Any, cost_limit: float = 5.0, seconds: float = 15.0) -> Optional[Dict[str, Any]]:
-    """Run `symbolic.transformed_rules` (whole-grid transform + cell rule search)
-    when the 3 fast symbolic solvers did not solve `task`, keeping only rules
-    with `cost <= cost_limit` (matching the offline ensemble's high-precision cut)."""
+def _dispatch_transformed_rules(task: Any, cost_limit: float = 5.0, seconds: float = 15.0,
+                                require_loo: bool = True) -> Optional[Dict[str, Any]]:
+    """Run `symbolic.transformed_rules` (shared Core Knowledge transforms + cell rule search)
+    when the 3 fast symbolic solvers did not solve `task`.
+
+    When `require_loo=True` (default), verifies candidates via strict Leave-One-Out
+    (`checked_candidates`) across the task's own training pairs; otherwise falls back
+    to the cost ceiling `cost_limit`.
+    """
     import numpy as np
 
     from symbolic import rule_search, transformed_rules
@@ -129,10 +134,20 @@ def _dispatch_transformed_rules(task: Any, cost_limit: float = 5.0, seconds: flo
     train = [{"input": np.asarray(s.train_inp), "output": np.asarray(s.train_out)} for s in task.subtasks]
     test_inp = np.asarray(task.test_subtask.train_inp)
     try:
-        found = transformed_rules.candidates(train, test_inp, ("core", "rich", "rich_ext"), seconds=seconds)
+        if require_loo:
+            found = transformed_rules.checked_candidates(
+                train, test_inp, ("core", "rich", "rich_ext"), seconds=seconds,
+                extended=True, compose_d4=True,
+            )
+        else:
+            found = transformed_rules.candidates(
+                train, test_inp, ("core", "rich", "rich_ext"), seconds=seconds,
+                extended=True, compose_d4=True,
+            )
+            found = [c for c in found if c.cost <= cost_limit]
     except MemoryError:
         return None
-    if not found or found[0].cost > cost_limit:
+    if not found:
         return None
     guesses = transformed_rules.attempts(found, tries=1)
     if not guesses:
@@ -144,7 +159,8 @@ def _dispatch_transformed_rules(task: Any, cost_limit: float = 5.0, seconds: flo
             "source": "rules",
             "transform": top.transform,
             "cost": round(float(top.cost), 3),
-            "debug": f"transformed_rules:{top.transform} cost={top.cost:.2f}",
+            "loo_rate": top.loo_rate,
+            "debug": f"transformed_rules:{top.transform} cost={top.cost:.2f} loo={top.loo_rate}",
         },
     }
 

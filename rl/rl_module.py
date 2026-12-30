@@ -137,8 +137,12 @@ class ProgramRLModule:
         pairs = [(np.asarray(s.train_inp), np.asarray(s.train_out)) for s in task.subtasks]
         test_inp = np.asarray(task.test_subtask.train_inp)
         net = self._load_prior()
-        prior_fn = (None if net is None
-                    else (lambda e, p: net.predict(e, p, temperature=self.temperature, floor=self.floor)))
+        if net is None:
+            from rl.zero_shot_prior import task_diff_prior
+
+            prior_fn = task_diff_prior
+        else:
+            prior_fn = lambda e, p: net.predict(e, p, temperature=self.temperature, floor=self.floor)  # noqa: E731
         found = search_shape_program(
             pairs, test_inputs=[test_inp], seconds=self.seconds, max_steps=self.max_steps,
             search_kind=self.search_kind, rng=np.random.default_rng(self.seed), prior_fn=prior_fn,

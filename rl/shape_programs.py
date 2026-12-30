@@ -43,6 +43,8 @@ from rl.program_search import (
     answers,
     beam_search,
     best_first_search,
+    family_of,
+    is_general_program,
     program_mdl,
     progressive_beam_search,
     selector_mdl,
@@ -58,6 +60,7 @@ from symbolic.grid_transforms import (
     _bounded,
     transformed,
 )
+from symbolic.macro_bank import MacroBank
 from symbolic.selectors import REGION_LEVELS, SELECTOR_NAMES, SELECTORS, pieces_of
 
 #: Re-export of `symbolic.grid_transforms.EXTENDED_TRANSFORMS` for backward compatibility.
@@ -155,6 +158,7 @@ class ShapeCandidate:
 def reachable_shape_candidates(
     pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
     test_inputs: Sequence[np.ndarray] = (),
+    extra_names: Sequence[str] = (),
 ) -> List[ShapeCandidate]:
     """Find every shape transform that maps all training inputs to their targets' exact shapes
     (and applies to every test input), deduplicated by training output grids and ranked by
@@ -174,8 +178,12 @@ def reachable_shape_candidates(
         match = float(np.mean([(g == t).mean() for g, t in zip(tr_grids, targets)]))
         grouped[key] = ([name], tr_grids, te_grids, match)
 
-    # 1. Whole-grid transforms (grid_transforms + extra tile/symmetry/panel ops)
-    for name in WHOLE_GRID_NAMES:
+    # 1. Whole-grid transforms (shared Core Knowledge registry + optional MacroBank composites)
+    names_pool = list(WHOLE_GRID_NAMES)
+    for extra in extra_names:
+        if extra not in names_pool:
+            names_pool.append(extra)
+    for name in names_pool:
         tr_grids = []
         ok = True
         for inp, shape in zip(inputs, target_shapes):
@@ -415,6 +423,35 @@ def _search_edit_then_crop(
     return None
 
 
+def promote_shape_solution(bank: MacroBank, result: ShapeFound) -> bool:
+    """Promote a verified general `ShapeFound` into `bank` (gradient-free experience).
+
+    Promotes composite `"a->b"` whole-grid transforms into `bank.grid_macros` and
+    colour-abstracted multi-step RL programs (`len >= 2`, `is_general_program == True`)
+    into `bank.program_macros`. Returns True if anything was promoted.
+    """
+    if not result.solved:
+        return False
+    promoted = False
+    general_ok = True
+    if result.env is not None and result.found is not None and result.found.path:
+        general_ok, _ = is_general_program(
+            result.env, result.found.path,
+            transform=result.transform, post_transform=result.post_transform,
+        )
+    if not general_ok:
+        return False
+    if result.transform and "->" in result.transform:
+        promoted |= bank.record_grid_macro(result.transform, cost=result.mdl, loo_rate=1.0)
+    if result.found is not None and len(result.found.program) >= 2:
+        steps = [
+            (family_of(act.name), act.level, act.first, act.second)
+            for act in result.found.program
+        ]
+        promoted |= bank.record_program_macro(steps, mdl=result.mdl, general_ok=True)
+    return promoted
+
+
 def search_shape_program(
     pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
     test_inputs: Sequence[np.ndarray] = (),
@@ -425,6 +462,7 @@ def search_shape_program(
     search_kind: str = "beam",
     rng=None,
     prior_fn=None,
+    bank: Optional[MacroBank] = None,
     regions: bool = True,
     copies: bool = True,
     reuse: bool = True,
@@ -435,21 +473,31 @@ def search_shape_program(
     On diff-shape tasks enumerates `reachable_shape_candidates`, returns immediately
     if any candidate matches all training outputs in 0 steps, or splits `seconds`
     across the top `max_candidates` candidates.
+
+    When `bank` (`MacroBank`) is supplied, its verified composite transforms are
+    added to `reachable_shape_candidates`, and when `prior_fn is None`, a
+    zero-training `task_diff_prior(..., bank=bank)` guides the search.
     """
     began = time.process_time()
     rng = np.random.default_rng() if rng is None else rng
     norm_pairs = [(np.asarray(i), np.asarray(o)) for i, o in pairs]
     norm_tests = [np.asarray(t) for t in test_inputs]
 
+    active_prior_fn = prior_fn
+    if active_prior_fn is None and bank is not None:
+        from rl.zero_shot_prior import task_diff_prior
+
+        active_prior_fn = lambda e, p: task_diff_prior(e, p, bank=bank)  # noqa: E731
+
     def run_env(env: ProgramEnv, budget_s: float) -> Found:
         if search_kind == "progressive":
-            f = progressive_beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+            f = progressive_beam_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
         elif search_kind == "best_first":
-            f = best_first_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+            f = best_first_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
         elif search_kind == "two_phase":
-            f = two_phase_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+            f = two_phase_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
         else:
-            f = beam_search(env, seconds=budget_s, rng=rng, prior_fn=prior_fn)
+            f = beam_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
         if f.solved:
             f.path = simplify_program(env, f.path)
         return f
@@ -470,7 +518,8 @@ def search_shape_program(
         )
 
     is_shrink = all(o.shape[0] <= i.shape[0] and o.shape[1] <= i.shape[1] for i, o in norm_pairs)
-    candidates = reachable_shape_candidates(norm_pairs, norm_tests)
+    extra_macros = bank.top_grid_macros() if bank is not None else ()
+    candidates = reachable_shape_candidates(norm_pairs, norm_tests, extra_names=extra_macros)
     if not candidates:
         if is_shrink:
             etc = _search_edit_then_crop(norm_pairs, norm_tests, seconds=min(seconds, 3.0),

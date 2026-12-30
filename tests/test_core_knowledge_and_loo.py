@@ -122,3 +122,55 @@ def test_zero_shot_task_diff_prior_guides_search_without_training():
 
     found = best_first_search(env_rec, steps=50, prior_fn=task_diff_prior, rng=np.random.default_rng(0))
     assert found.solved and len(found.program) == 1 and found.program[0].name == "green_recolor"
+
+
+def test_object_transitions_detect_shift_copy_turn_and_contextual_recolor():
+    from rl.shape_programs import promote_shape_solution, search_shape_program
+    from symbolic.object_transitions import analyze_object_transitions
+
+    # 1. Translated object moving East -> moved_frac == 1.0 and direction_weights['E'] > direction_weights['W'].
+    inp_s = np.zeros((5, 7), dtype=int)
+    inp_s[1:3, 1:3] = 2
+    out_s = np.zeros((5, 7), dtype=int)
+    out_s[1:3, 4:6] = 2
+    tr_s = analyze_object_transitions([(inp_s, out_s)], backgrounds=[0])
+    assert tr_s.moved_frac == 1.0 and tr_s.direction_weights["E"] > tr_s.direction_weights["W"]
+    env_s = ProgramEnv([(inp_s, out_s)], names=["shift_object_E", "shift_object_W", "erase"], max_steps=2)
+    prior_s = task_diff_prior(env_s, env_s.start())
+    assert prior_s.family["shift_object"] > prior_s.family["erase"]
+    assert prior_s.name_prior("shift_object_E") > prior_s.name_prior("shift_object_W")
+
+    # 2. Copied object (original stays + duplicate appears elsewhere) -> copied_frac > 0 boosts copy_over.
+    inp_c = np.zeros((6, 8), dtype=int)
+    inp_c[1:3, 1:3] = 3
+    out_c = inp_c.copy()
+    out_c[3:5, 5:7] = 3
+    tr_c = analyze_object_transitions([(inp_c, out_c)], backgrounds=[0])
+    assert tr_c.copied_frac > 0.0
+    env_c = ProgramEnv([(inp_c, out_c)], names=["copy_over", "erase", "red_recolor"], max_steps=2)
+    prior_c = task_diff_prior(env_c, env_c.start())
+    assert prior_c.family["copy_over"] > prior_c.family["erase"]
+
+    # 3. Contextual recolour (same input colour 1 -> both 2 and 3 in place) -> contextual_recolor == 1.0.
+    inp_r = np.zeros((5, 7), dtype=int)
+    inp_r[1, 1:3] = 1
+    inp_r[3, 4:6] = 1
+    out_r = np.zeros((5, 7), dtype=int)
+    out_r[1, 1:3] = 2
+    out_r[3, 4:6] = 3
+    tr_r = analyze_object_transitions([(inp_r, out_r)], backgrounds=[0])
+    assert tr_r.recolored_frac == 1.0 and tr_r.contextual_recolor == 1.0
+    env_r = ProgramEnv([(inp_r, out_r)], names=["recolor_by_nearest", "red_recolor", "erase"], max_steps=2, copies=True)
+    prior_r = task_diff_prior(env_r, env_r.start())
+    assert prior_r.family["recolor_by_nearest"] > prior_r.family["recolor"]
+
+    # 4. MacroBank integrates seamlessly with search_shape_program + promote_shape_solution.
+    bank = MacroBank()
+    bank.record_grid_macro("crop_content->rot90", cost=2.0, loo_rate=1.0)
+    p_in = np.zeros((5, 6), dtype=int)
+    p_in[1:3, 2:5] = np.array([[1, 2, 3], [4, 5, 6]])
+    p_out = np.rot90(np.array([[1, 2, 3], [4, 5, 6]]), 1)
+    res = search_shape_program([(p_in, p_out)], test_inputs=[p_in], seconds=1.0, bank=bank)
+    assert res.solved and res.transform == "crop_content->rot90"
+    assert promote_shape_solution(bank, res) and bank.grid_macros["crop_content->rot90"].hits == 2
+

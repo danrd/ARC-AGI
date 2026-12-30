@@ -280,17 +280,17 @@ graph TD
   rl["rl (27)"]
   scripts["scripts (33)"]
   subsymbolic["subsymbolic (15)"]
-  symbolic["symbolic (18)"]
+  symbolic["symbolic (19)"]
   tests["tests (115)"]
   utils["utils (3)"]
   tests -->|144| rl
-  tests -->|50| symbolic
+  tests -->|51| symbolic
   tests -->|48| subsymbolic
   tests -->|46| orchestration
   orchestration -->|33| subsymbolic
   scripts -->|33| rl
+  rl -->|25| symbolic
   tests -->|24| data
-  rl -->|23| symbolic
   tests -->|16| scripts
   scripts -->|15| data
   rl -->|14| data
@@ -369,7 +369,7 @@ graph TD
 | `rl.strokes` | 5 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
-| `rl.zero_shot_prior` | 3 |
+| `rl.zero_shot_prior` | 4 |
 | `scripts.benchmark_summary` | 0 |
 | `scripts.check_invariants` | 0 |
 | `scripts.compare_llm_arms` | 0 |
@@ -423,13 +423,14 @@ graph TD
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 3 |
 | `symbolic.invariants` | 6 |
-| `symbolic.macro_bank` | 2 |
+| `symbolic.macro_bank` | 3 |
+| `symbolic.object_transitions` | 2 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 10 |
+| `symbolic.selectors` | 11 |
 | `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
@@ -443,7 +444,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (23):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (25):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

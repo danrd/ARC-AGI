@@ -1,23 +1,24 @@
 """Zero-training, task-independent search prior for `ProgramEnv` (no neural weights, no torch).
 
-Computes a `NodePrior`-compatible ordering over action families, colours, and
-selectors strictly from the current task's `(position, env.targets)` diff:
-- Pure additions in background holes -> `color_inner_holes`, region `recolor`, `stroke_inside`
-- Additions adjacent to existing objects -> `outer_contour`, `dense_outer_contour`, `stroke_halo*`, `stroke_ring`
-- Line/ray additions -> `stroke_ray_*`, `stroke_row/col/cross/gap*`, `emission*`
-- Pure deletions -> `erase`
-- Balanced deletion + addition (conserved foreground) -> `shift*`, `directed_gravity`, `rotate*`, `flip*`, `copy_*`
-- Foreground recolouring in place -> `recolor`, `part_recolor`, `recolor_by_*`, `color_inner_part`, `stroke_border`
-- Selectors ordered strictly by MDL (`selector_mdl`: `'all'` > intrinsic > positional/rank/literal)
+Combines two complementary, strictly task-local views:
+1. **Pixel-diff geometry** (`(scene.grid, target)`): additions in enclosed holes,
+   border/halo additions, ray/line additions, pure deletions, in-place recolours.
+2. **Symbolic object-transition matching** (`symbolic.object_transitions`, distilled
+   from `symbolic/analyzer.py`'s `ObjectChange` model onto `Piece`): detects
+   translated objects (+ exact compass direction!), turned/flipped objects,
+   duplicated/copied objects, contextual vs uniform recolouring, whole-object
+   deletions, and which segmentation level (`1` vs `2`) best explains the task.
 
-Optionally accepts a gradient-free `symbolic.macro_bank.MacroBank` to mildly
-boost families seen in verified cross-task compositions.
+Selectors are ordered strictly by MDL (`selector_mdl`: `'all'` > intrinsic >
+positional/rank/literal). Optionally accepts a gradient-free
+`symbolic.macro_bank.MacroBank` to boost families seen in verified compositions.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from scipy import ndimage
@@ -27,21 +28,26 @@ from rl.program_env import Position, ProgramEnv
 from rl.program_search import family_of, selector_mdl
 from rl.strokes import parse_stroke
 from symbolic.macro_bank import MacroBank
-from symbolic.selectors import REGION_LEVELS
+from symbolic.object_transitions import analyze_object_transitions
+from symbolic.selectors import REGION_LEVELS, pieces_of
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
-_STRUCTURE_4 = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
+_TARGET_PIECES_CACHE: "WeakKeyDictionary[ProgramEnv, Dict[int, list]]" = WeakKeyDictionary()
 
-_MOVE_FAMILIES = frozenset({
-    "shift_object", "shift_clip", "directed_gravity",
-    "rotate90", "rotate180", "rotate270", "fliplr", "flipud", "transpose", "anti_transpose",
-    "swap", "copy_over", "copy_to_centre", "copy_beside_N", "copy_beside_S", "copy_beside_E", "copy_beside_W",
-    "symmetry_reflection",
+_SHIFT_FAMILIES = frozenset({"shift_object", "shift_clip", "directed_gravity"})
+_TURN_FAMILIES = frozenset({
+    "rotate90", "rotate180", "rotate270", "fliplr", "flipud",
+    "transpose", "anti_transpose", "symmetry_reflection",
 })
+_COPY_FAMILIES = frozenset({
+    "copy_over", "copy_to_centre",
+    "copy_beside_N", "copy_beside_S", "copy_beside_E", "copy_beside_W",
+})
+_MOVE_FAMILIES = _SHIFT_FAMILIES | _TURN_FAMILIES | _COPY_FAMILIES | frozenset({"swap"})
+_RELATIONAL_RECOLOR = frozenset({"recolor_by_nearest", "recolor_by_shape_match"})
 _RECOLOR_FAMILIES = frozenset({
-    "recolor", "part_recolor", "recolor_by_nearest", "recolor_by_shape_match",
-    "color_inner_part", "stroke_border", "stroke_inside",
-})
+    "recolor", "part_recolor", "color_inner_part", "stroke_border", "stroke_inside",
+}) | _RELATIONAL_RECOLOR
 _HOLE_FAMILIES = frozenset({
     "color_inner_holes", "color_outer_holes", "recolor", "stroke_inside", "stroke_box",
 })
@@ -62,13 +68,15 @@ _RAY_FAMILIES = frozenset({
 
 @dataclass
 class ZeroShotPrior:
-    """Drop-in `NodePrior`-compatible prior computed purely from the current task's diffs."""
+    """Drop-in `NodePrior`-compatible prior computed purely from the current task."""
     family: Dict[str, float]
     colour_weights: Tuple[float, ...]
     removed_colours: Tuple[bool, ...]
     prefer_behind: float
     prefer_regions: float
     value: float
+    direction_weights: Dict[str, float] = field(default_factory=dict)
+    level_weights: Dict[int, float] = field(default_factory=lambda: {0: 0.25, 1: 0.50, 2: 0.35, 3: 0.25})
     mdl_beta: float = 1.4
 
     def name_prior(self, name: str) -> float:
@@ -77,21 +85,33 @@ class ZeroShotPrior:
             w = self.prefer_behind if stroke.behind else (1.0 - self.prefer_behind)
             cw = 0.85 if stroke.colour is None else self.colour_weights[stroke.colour]
             return max(w * cw, 1e-4)
-        base, colours, _ = parse_name(name)
+        base, colours, direction = parse_name(name)
+        dir_w = self.direction_weights.get(direction, 1.0) if direction else 1.0
         if not colours:
-            return 0.65
-        w = self.colour_weights[colours[0]]
+            return max(0.65 * dir_w, 1e-4)
+        w = self.colour_weights[colours[0]] * dir_w
         if base == "part_recolor" and len(colours) > 1 and not self.removed_colours[colours[1]]:
             w *= 0.05
         return max(w, 1e-4)
 
     def wording_score(self, wording: tuple) -> float:
         level, first = wording[0], wording[1]
-        lvl_w = self.prefer_regions if level in REGION_LEVELS else (0.50 if level == 1 else 0.35 if level == 2 else 0.25)
+        lvl_w = self.prefer_regions if level in REGION_LEVELS else self.level_weights.get(level, 0.25)
         score = math.log(max(lvl_w, 1e-4)) - self.mdl_beta * selector_mdl(first)
         if len(wording) > 2 and wording[2] is not None:
             score -= self.mdl_beta * selector_mdl(wording[2])
         return score
+
+
+def _cached_target_pieces(env: ProgramEnv, backgrounds: Tuple[int, ...]) -> Dict[int, list]:
+    cached = _TARGET_PIECES_CACHE.get(env)
+    if cached is None:
+        cached = {
+            lv: [pieces_of(tgt, bg, lv) for tgt, bg in zip(env.targets, backgrounds)]
+            for lv in (1, 2)
+        }
+        _TARGET_PIECES_CACHE[env] = cached
+    return cached
 
 
 def task_diff_prior(
@@ -99,6 +119,7 @@ def task_diff_prior(
     position: Position,
     bank: Optional[MacroBank] = None,
     mdl_beta: float = 1.4,
+    use_object_transitions: bool = True,
 ) -> ZeroShotPrior:
     """Compute a zero-training, task-independent `ZeroShotPrior` for `position`."""
     added_hist = np.zeros(10, dtype=np.int64)
@@ -112,6 +133,7 @@ def task_diff_prior(
     fg_conserved = 0
     n_pairs = max(len(position), 1)
     closes = []
+    backgrounds = tuple(sc.background for sc in position)
 
     for scene, target, init_d in zip(position, env.targets, env._distance):
         grid = scene.grid
@@ -142,6 +164,19 @@ def task_diff_prior(
             adj = ndimage.binary_dilation(fg_g, structure=_STRUCTURE_8) & (~fg_g)
             tot_adj_add += int((add_m & adj).sum())
 
+    # Symbolic object-level transition matching (reusing cached Scene.pieces + cached target pieces).
+    obj_tr = None
+    if use_object_transitions:
+        in_pcs = {lv: [sc.pieces(lv) for sc in position] for lv in (1, 2)}
+        out_pcs = _cached_target_pieces(env, backgrounds)
+        obj_tr = analyze_object_transitions(
+            [(sc.grid, tgt) for sc, tgt in zip(position, env.targets)],
+            backgrounds=backgrounds,
+            levels=(1, 2),
+            in_pieces_by_level=in_pcs,
+            out_pieces_by_level=out_pcs,
+        )
+
     denom = float(max(tot_wrong, 1))
     add_frac = tot_add / denom
     del_frac = tot_del / denom
@@ -158,7 +193,7 @@ def task_diff_prior(
         col_w[col] = 1.0 if rank == 0 else (0.72 if rank == 1 else 0.45)
     removed_flags = tuple(bool(removed_hist[c] > 0) for c in range(10))
 
-    # Family scores from the physical diff geometry:
+    # Family scores combining pixel-diff geometry + symbolic object transitions:
     fams = {family_of(n) for n in env.names}
     boosts = bank.family_boosts() if bank is not None else {}
     fam_weights: Dict[str, float] = {}
@@ -166,12 +201,25 @@ def task_diff_prior(
         w = 0.20
         if fam == "erase":
             w += 2.2 * del_frac * max(0.2, 1.0 - add_frac)
+            if obj_tr is not None:
+                w += 1.2 * obj_tr.deleted_frac * max(0.2, 1.0 - obj_tr.added_frac)
         if fam in _RECOLOR_FAMILIES:
             w += 2.0 * rec_frac
-            if fam in ("recolor", "part_recolor", "recolor_by_nearest", "recolor_by_shape_match"):
+            if fam in ("recolor", "part_recolor") or fam in _RELATIONAL_RECOLOR:
                 w += 0.35 * rec_frac
+            if obj_tr is not None:
+                w += 1.2 * obj_tr.recolored_frac
+                if fam in _RELATIONAL_RECOLOR and obj_tr.contextual_recolor > 0.0:
+                    w += 1.1 * obj_tr.recolored_frac
         if fam in _MOVE_FAMILIES:
-            w += 1.8 * move_signal
+            w += 1.4 * move_signal
+            if obj_tr is not None:
+                if fam in _SHIFT_FAMILIES:
+                    w += 2.0 * obj_tr.moved_frac
+                elif fam in _TURN_FAMILIES:
+                    w += 2.0 * obj_tr.turned_frac
+                elif fam in _COPY_FAMILIES:
+                    w += 2.2 * obj_tr.copied_frac
         if fam in _HOLE_FAMILIES:
             w += 1.9 * add_frac * hole_frac
         if fam in _HALO_FAMILIES:
@@ -186,7 +234,18 @@ def task_diff_prior(
     total_w = sum(fam_weights.values()) or 1.0
     fam_probs = {k: v / total_w for k, v in fam_weights.items()}
 
-    # Prefer `behind=True` strokes when foreground cells stay mostly intact (`rec_frac` low).
+    # Adaptive level weights from object-transition match cleanliness:
+    level_weights: Dict[int, float] = {0: 0.22, 1: 0.48, 2: 0.38, 3: 0.26}
+    dir_weights: Dict[str, float] = {}
+    if obj_tr is not None:
+        s1 = obj_tr.level_scores.get(1, 0.0)
+        s2 = obj_tr.level_scores.get(2, 0.0)
+        if s2 > s1 + 0.05:
+            level_weights[2], level_weights[1] = 0.52, 0.36
+        elif s1 > s2 + 0.05:
+            level_weights[1], level_weights[2] = 0.52, 0.36
+        dir_weights = obj_tr.direction_weights
+
     prefer_behind = 0.72 if (add_frac > 0.25 and rec_frac < 0.25) else 0.45
     prefer_regions = 0.55 if (add_frac > 0.20 and hole_frac > 0.25) else 0.20
     mean_close = float(np.mean(closes)) if closes else 0.0
@@ -198,5 +257,7 @@ def task_diff_prior(
         prefer_behind=prefer_behind,
         prefer_regions=prefer_regions,
         value=max(0.0, min(1.0, mean_close)),
+        direction_weights=dir_weights,
+        level_weights=level_weights,
         mdl_beta=mdl_beta,
     )

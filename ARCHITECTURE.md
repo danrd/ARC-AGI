@@ -248,29 +248,29 @@ Around that rule there are options, each off by default and each leaving the rul
 ```mermaid
 graph TD
   data["data (9)"]
-  orchestration["orchestration (23)"]
+  orchestration["orchestration (24)"]
   rl["rl (26)"]
-  scripts["scripts (32)"]
+  scripts["scripts (33)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (17)"]
-  tests["tests (113)"]
+  tests["tests (114)"]
   utils["utils (3)"]
-  tests -->|137| rl
+  tests -->|140| rl
   tests -->|48| subsymbolic
   tests -->|47| symbolic
-  tests -->|45| orchestration
-  orchestration -->|32| subsymbolic
-  scripts -->|30| rl
+  tests -->|46| orchestration
+  orchestration -->|33| subsymbolic
+  scripts -->|32| rl
   tests -->|24| data
   rl -->|21| symbolic
-  tests -->|15| scripts
+  tests -->|16| scripts
+  scripts -->|15| data
   rl -->|14| data
-  scripts -->|14| data
+  orchestration -->|10| rl
+  scripts -->|10| orchestration
+  scripts -->|10| subsymbolic
   scripts -->|10| symbolic
-  orchestration -->|8| rl
-  orchestration -->|8| symbolic
-  scripts -->|8| subsymbolic
-  scripts -->|6| orchestration
+  orchestration -->|9| symbolic
   orchestration -->|5| data
   data -->|3| rl
   rl -->|3| utils
@@ -292,26 +292,27 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 15 |
+| `data.datasets.splits` | 16 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
 | `orchestration.blocks` | 3 |
-| `orchestration.configs` | 16 |
+| `orchestration.configs` | 17 |
 | `orchestration.context` | 1 |
+| `orchestration.controlled_llm` | 2 |
 | `orchestration.data_requests` | 3 |
 | `orchestration.elicit_trace_needs` | 1 |
 | `orchestration.feedback` | 4 |
 | `orchestration.graph` | 13 |
 | `orchestration.hierarchy` | 7 |
-| `orchestration.llm_only` | 5 |
+| `orchestration.llm_only` | 7 |
 | `orchestration.llm_orchestrator` | 2 |
 | `orchestration.refine` | 2 |
 | `orchestration.refine_core` | 2 |
 | `orchestration.regrade_llm_only` | 1 |
 | `orchestration.roster` | 3 |
 | `orchestration.rule_report` | 1 |
-| `orchestration.run` | 7 |
+| `orchestration.run` | 8 |
 | `orchestration.source_selection` | 0 |
 | `orchestration.tools` | 6 |
 | `orchestration.trace` | 11 |
@@ -330,13 +331,13 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 13 |
-| `rl.program_policy` | 6 |
-| `rl.program_search` | 12 |
+| `rl.program_env` | 14 |
+| `rl.program_policy` | 7 |
+| `rl.program_search` | 14 |
 | `rl.rl_job` | 7 |
 | `rl.rl_module` | 7 |
 | `rl.search_hints` | 20 |
-| `rl.shape_programs` | 4 |
+| `rl.shape_programs` | 7 |
 | `rl.strokes` | 4 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
@@ -344,6 +345,7 @@ graph TD
 | `scripts.check_invariants` | 0 |
 | `scripts.compare_llm_arms` | 0 |
 | `scripts.compare_reward_approaches` | 2 |
+| `scripts.controlled_llm_eval` | 0 |
 | `scripts.failure_probe` | 0 |
 | `scripts.feature_probe` | 0 |
 | `scripts.harvest_traces` | 0 |
@@ -375,23 +377,23 @@ graph TD
 | `subsymbolic.analyst` | 4 |
 | `subsymbolic.answer_check` | 2 |
 | `subsymbolic.arc_evaluators` | 1 |
-| `subsymbolic.arc_grid_formatting` | 4 |
+| `subsymbolic.arc_grid_formatting` | 5 |
 | `subsymbolic.arc_resolvers` | 4 |
 | `subsymbolic.llm_run` | 4 |
 | `subsymbolic.llm_runtime` | 6 |
 | `subsymbolic.llm_setup` | 10 |
 | `subsymbolic.local_config` | 6 |
 | `subsymbolic.logging` | 1 |
-| `subsymbolic.prompt_builder` | 29 |
+| `subsymbolic.prompt_builder` | 30 |
 | `subsymbolic.registry` | 14 |
-| `subsymbolic.subsymbolic_module` | 7 |
+| `subsymbolic.subsymbolic_module` | 8 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
 | `symbolic.cell_features` | 6 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 2 |
-| `symbolic.invariants` | 5 |
+| `symbolic.invariants` | 6 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |

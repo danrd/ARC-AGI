@@ -1,0 +1,37 @@
+{
+ "steps": [
+  {
+   "name": "ab",
+   "command": [
+    "scripts/controlled_llm_eval.py",
+    "--model",
+    "unsloth/gemma-4-31B-it-GGUF:gemma-4-31B-it-Q4_K_S.gguf",
+    "--tokenizer",
+    "google/gemma-4-31B-it",
+    "--dataset",
+    "ARC",
+    "--split",
+    "evaluation",
+    "--tasks-file",
+    "data/experiments/controlled_llm_panel.json",
+    "--arms",
+    "baseline_1pass",
+    "induce_apply",
+    "controlled_full",
+    "residual_controlled",
+    "--context",
+    "12000",
+    "--rl-seconds",
+    "4.0",
+    "--shard",
+    "{shard}",
+    "--shards",
+    "{shards}",
+    "--hours",
+    "7",
+    "--out",
+    "{out}.jsonl"
+   ]
+  }
+ ]
+}

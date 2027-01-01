@@ -224,12 +224,159 @@ def apply_obj_action(
             out[rs, cs] = partner_col
             return out
 
+        if action_name == "recolor_by_touching":
+            my_col = _dominant_colour(grid, coords)
+            own = np.zeros((h, w), dtype=bool)
+            own[rs, cs] = True
+            nb_cols = set()
+            for r, c in coords:
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        if dr == 0 and dc == 0:
+                            continue
+                        nr, nc = r + dr, c + dc
+                        if 0 <= nr < h and 0 <= nc < w and not own[nr, nc]:
+                            v = int(grid[nr, nc])
+                            if v != bg and v != my_col:
+                                nb_cols.add(v)
+            if len(nb_cols) != 1:
+                return None
+            partner_col = next(iter(nb_cols))
+            if np.all(grid[rs, cs] == partner_col):
+                return None
+            out = grid.copy()
+            out[rs, cs] = partner_col
+            return out
+
+        if action_name == "recolor_by_aligned":
+            if not pieces or len(pieces) < 2:
+                return None
+            my_col = _dominant_colour(grid, coords)
+            r0, r1, c0, c1 = piece.min_i, piece.max_i, piece.min_j, piece.max_j
+            cands = []
+            for j, other in enumerate(pieces):
+                if j == piece_idx or not other.coords:
+                    continue
+                if not (r1 < other.min_i or other.max_i < r0) or not (c1 < other.min_j or other.max_j < c0):
+                    oc = _dominant_colour(grid, other.coords)
+                    if oc != my_col:
+                        cands.append((oc, _is_divider(other, grid.shape)))
+            partner_col = _unique_partner_colour(cands)
+            if partner_col is None or np.all(grid[rs, cs] == partner_col):
+                return None
+            out = grid.copy()
+            out[rs, cs] = partner_col
+            return out
+
         col = int(action_name.split("_")[1])
         if np.all(grid[rs, cs] == col):
             return None
         out = grid.copy()
         out[rs, cs] = col
         return out
+
+    if action_name in ("dock_aligned_diff", "dock_aligned_same"):
+        want_same = (action_name == "dock_aligned_same")
+        my_col = _dominant_colour(grid, coords)
+        base = grid.copy()
+        base[rs, cs] = bg
+        best_move = None
+        for dr, dc in SHIFT_DIRS.values():
+            cur_r, cur_c = rs, cs
+            steps = 0
+            hit_target = False
+            while True:
+                nr, nc = cur_r + dr, cur_c + dc
+                if np.any(nr < 0) or np.any(nr >= h) or np.any(nc < 0) or np.any(nc >= w):
+                    break
+                occ = base[nr, nc]
+                non_bg = occ[occ != bg]
+                if non_bg.size > 0:
+                    hit_target = bool(np.any(non_bg == my_col)) if want_same else bool(np.any(non_bg != my_col))
+                    break
+                cur_r, cur_c = nr, nc
+                steps += 1
+            if hit_target and steps > 0:
+                if best_move is None or steps < best_move[0]:
+                    best_move = (steps, cur_r, cur_c)
+        if best_move is None:
+            return None
+        _, tr, tc = best_move
+        base[tr, tc] = grid[rs, cs]
+        return None if np.array_equal(base, grid) else base
+
+    if action_name == "connect_same_col":
+        if not pieces or len(pieces) < 2:
+            return None
+        my_col = _dominant_colour(grid, coords)
+        out = grid.copy()
+        changed = False
+        for j, other in enumerate(pieces):
+            if j == piece_idx or not other.coords:
+                continue
+            if _dominant_colour(grid, other.coords) != my_col:
+                continue
+            oarr = np.asarray(other.coords, dtype=np.intp)
+            shared_r = set(rs.tolist()) & set(oarr[:, 0].tolist())
+            for r in shared_r:
+                c_a = cs[rs == r]
+                c_b = oarr[oarr[:, 0] == r, 1]
+                lo, hi = (int(c_a.max()) + 1, int(c_b.min())) if c_a.max() < c_b.min() else (int(c_b.max()) + 1, int(c_a.min()))
+                if lo < hi and np.all(grid[r, lo:hi] == bg):
+                    out[r, lo:hi] = my_col
+                    changed = True
+            shared_c = set(cs.tolist()) & set(oarr[:, 1].tolist())
+            for c in shared_c:
+                r_a = rs[cs == c]
+                r_b = oarr[oarr[:, 1] == c, 0]
+                lo, hi = (int(r_a.max()) + 1, int(r_b.min())) if r_a.max() < r_b.min() else (int(r_b.max()) + 1, int(r_a.min()))
+                if lo < hi and np.all(grid[lo:hi, c] == bg):
+                    out[lo:hi, c] = my_col
+                    changed = True
+        return out if (changed and not np.array_equal(out, grid)) else None
+
+    if action_name.startswith("extend_"):
+        d = action_name.split("_")[1]
+        dr, dc = SHIFT_DIRS[d]
+        my_col = _dominant_colour(grid, coords)
+        out = grid.copy()
+        changed = False
+        for r, c in coords:
+            nr, nc = r + dr, c + dc
+            while 0 <= nr < h and 0 <= nc < w and grid[nr, nc] == bg:
+                out[nr, nc] = my_col
+                changed = True
+                nr += dr
+                nc += dc
+        return out if (changed and not np.array_equal(out, grid)) else None
+
+    if action_name == "fill_bbox":
+        r0, r1, c0, c1 = piece.min_i, piece.max_i, piece.min_j, piece.max_j
+        sub = grid[r0:r1 + 1, c0:c1 + 1]
+        mask = (sub == bg)
+        if not mask.any():
+            return None
+        out = grid.copy()
+        out[r0:r1 + 1, c0:c1 + 1][mask] = _dominant_colour(grid, coords)
+        return None if np.array_equal(out, grid) else out
+
+    if action_name == "hollow_interior":
+        r0, r1, c0, c1 = piece.min_i, piece.max_i, piece.min_j, piece.max_j
+        if (r1 - r0 + 1) < 3 or (c1 - c0 + 1) < 3:
+            return None
+        own = np.zeros((h, w), dtype=bool)
+        own[rs, cs] = True
+        inner = [
+            (r, c) for r, c in coords
+            if 0 < r < h - 1 and 0 < c < w - 1
+            and own[r - 1, c] and own[r + 1, c] and own[r, c - 1] and own[r, c + 1]
+        ]
+        if not inner:
+            return None
+        out = grid.copy()
+        ia = np.asarray(inner, dtype=np.intp)
+        out[ia[:, 0], ia[:, 1]] = bg
+        return None if np.array_equal(out, grid) else out
 
     if action_name.startswith("shift_"):
         d = action_name.split("_")[1]
@@ -360,6 +507,7 @@ def narrow_reactive_primitives(
     added_cols = set()
     removed_any = False
     added_any = False
+    recolored_any = False
     for (inp, out), bg in zip(train_pairs, bgs):
         diff = inp != out
         if not diff.any():
@@ -373,13 +521,15 @@ def narrow_reactive_primitives(
             removed_any = True
         if np.any((inp_diff == bg) & (out_diff != bg)):
             added_any = True
+        if np.any((inp_diff != bg) & (out_diff != bg)):
+            recolored_any = True
 
     actions: List[str] = []
 
     # Non-destructive transforms BEFORE `erase` so marker/legend objects remain
     # observable while other objects react to them (and direct `recolor_<c>`
     # before relational `recolor_by_*` so A* doesn't pick brittle ping-pong moves).
-    if trans.recolored_frac > 0.02 or trans.contextual_recolor > 0.02 or (added_cols and not added_any):
+    if recolored_any or trans.recolored_frac > 0.02 or trans.contextual_recolor > 0.02 or (added_cols and not added_any):
         for c in sorted(added_cols):
             actions.append(f"recolor_{c}")
         if trans.contextual_recolor > 0.02 or len(added_cols) >= 2:
@@ -399,6 +549,7 @@ def narrow_reactive_primitives(
         cardinal = [d for d in ("N", "S", "E", "W") if dir_w.get(d, 0.0) > 0.05]
         if not cardinal:
             cardinal = ["N", "S", "E", "W"]
+        actions.extend(["dock_aligned_diff", "dock_aligned_same"])
         for d in cardinal:
             actions.append(f"gravity_{d}")
         for d in cardinal:
@@ -407,13 +558,19 @@ def narrow_reactive_primitives(
     if trans.turned_frac > 0.02:
         actions.extend(["flipud", "fliplr", "rotate90"])
 
-    if added_any and len(added_cols) <= 3:
-        for c in sorted(added_cols):
-            actions.append(f"fillholes_{c}")
-            actions.append(f"contour_{c}")
+    if added_any:
+        actions.extend(["connect_same_col", "fill_bbox"])
+        dir_w = trans.direction_weights
+        ext_dirs = [d for d in ("N", "S", "E", "W") if dir_w.get(d, 0.0) > 0.05] or ["N", "S", "E", "W"]
+        for d in ext_dirs:
+            actions.append(f"extend_{d}")
+        if len(added_cols) <= 3:
+            for c in sorted(added_cols):
+                actions.append(f"fillholes_{c}")
+                actions.append(f"contour_{c}")
 
     if removed_any or trans.deleted_frac > 0.02:
-        actions.append("erase")
+        actions.extend(["hollow_interior", "erase"])
 
     return levels, list(dict.fromkeys(actions))
 
@@ -695,6 +852,8 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
                 if areas[j] == area:
                     area_cands.append((dom_cols[j], edge_flags[j]))
 
+        touch_diff_cols = {dom_cols[j] for j in adj_8 if dom_cols[j] != col}
+
         preds: Dict[str, bool] = {
             # Colour relativity
             "is_commonest_col": col_counts[col] == max_cc,
@@ -751,6 +910,7 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
             "has_holes_twin_diff_col": _unique_partner_colour(holes_cands) is not None,
             "has_area_twin_diff_col": _unique_partner_colour(area_cands) is not None,
             "has_enclosed_match": col in enclosed_lookup,
+            "has_unique_touch_col": len(touch_diff_cols) == 1,
             "is_col_inside_other": col in inside_cols,
             "inside_other": inside_other,
             "encloses_other": encloses_other,
@@ -795,7 +955,8 @@ _POSITIONAL_EXTREMA = frozenset({
 })
 _RELATIONAL_MATCH_PREDS = frozenset({
     "has_shape_twin_diff_col", "has_holes_twin_diff_col",
-    "has_area_twin_diff_col", "has_enclosed_match", "is_col_inside_other",
+    "has_area_twin_diff_col", "has_enclosed_match",
+    "has_unique_touch_col", "is_col_inside_other",
 })
 
 
@@ -1150,23 +1311,41 @@ def solve_reactive_policy(
     deadline = t0 + seconds
     best_unverified: Optional[ReactiveFound] = None
 
-    # Build action orderings:
-    # - Pass 0 (direct): keep direct `recolor_<c>` lean & fast without heavy
-    #   relational scans on every A* expansion (preserves speed on large grids).
-    # - Pass 1 (relational): replace direct `recolor_<c>` with colour-free
-    #   relational lookups (`shape`/`holes`/`area`/`enclosed`) for variable-legend tasks.
+    # Build 3 lean action passes (preserving speed & precision on earlier passes):
+    # - Pass 0 (direct): fast base actions (recolor_<c>, gravity/shift, flip/rot,
+    #   fillholes/contour, erase, shape-match/nearest) — no spatial/heavy-rel bloat.
+    # - Pass 1 (relational): replace direct `recolor_<c>` with colour-free relational
+    #   lookups (`shape`/`holes`/`area`/`enclosed`/`touching`/`aligned`) for legend tasks.
+    # - Pass 2 (spatial): add morphological & ray/docking primitives (`extend_*`,
+    #   `connect_same_col`, `fill_bbox`, `hollow_interior`, `dock_aligned_*`) only if
+    #   Passes 0–1 did not already yield a verified policy.
+    spatial_set = {
+        "dock_aligned_diff", "dock_aligned_same",
+        "connect_same_col", "fill_bbox", "hollow_interior",
+        "extend_N", "extend_S", "extend_E", "extend_W",
+    }
     rel_matches = [a for a in actions if a in (
         "recolor_by_shape_match", "recolor_by_holes_match",
         "recolor_by_area_match", "recolor_by_enclosed_match",
     )]
-    heavy_rel = {"recolor_by_holes_match", "recolor_by_area_match", "recolor_by_enclosed_match"}
-    direct_pass = [a for a in actions if a not in heavy_rel]
+    heavy_rel = {
+        "recolor_by_holes_match", "recolor_by_area_match", "recolor_by_enclosed_match",
+    }
+    direct_pass = [a for a in actions if a not in heavy_rel and a not in spatial_set]
     action_passes: List[List[str]] = [direct_pass or list(actions)]
     if rel_matches:
-        non_direct = [a for a in actions if not (a.startswith("recolor_") and a[8:].isdigit())]
+        non_direct = [
+            a for a in actions
+            if not (a.startswith("recolor_") and a[8:].isdigit()) and a not in spatial_set
+        ]
         rel_first = list(dict.fromkeys([*rel_matches, *non_direct]))
-        if rel_first != action_passes[0]:
+        if rel_first not in action_passes:
             action_passes.append(rel_first)
+    has_spatial = any(a in spatial_set for a in actions)
+    if has_spatial:
+        spatial_pass = [a for a in actions if a not in heavy_rel]
+        if spatial_pass not in action_passes:
+            action_passes.append(spatial_pass)
 
     for pass_actions in action_passes:
         for level in levels:

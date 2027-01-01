@@ -50,3 +50,9 @@ def test_program_source_sits_between_modules_and_rules_and_can_agree_with_llm():
     assert sel.cascade({"modules": (B, None), "program": (A, None)})[0] == "modules"
     name, grid = sel.agree({"program": (A, None), "llm": (A, None), "rules": (B, 1.0)})
     assert name == "agree:program" and np.array_equal(grid, A)
+
+
+def test_top2_and_score_pass2_pick_distinct_attempts_and_recover_disagreements():
+    attempts = sel.top2({"program": (B, None), "llm": (A, None)})
+    assert len(attempts) == 2 and attempts[0][0] == "program" and attempts[1][0] == "llm"
+    assert sel.score_pass2({"t": {"program": (B, None), "llm": (A, None)}}, {"t": A}) == {"right": 1, "answered": 1}

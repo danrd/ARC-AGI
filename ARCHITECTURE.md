@@ -297,7 +297,7 @@ graph TD
   tests["tests (116)"]
   utils["utils (3)"]
   tests -->|147| rl
-  tests -->|51| symbolic
+  tests -->|52| symbolic
   tests -->|48| subsymbolic
   tests -->|46| orchestration
   scripts -->|37| rl
@@ -307,11 +307,11 @@ graph TD
   scripts -->|16| data
   tests -->|16| scripts
   rl -->|14| data
+  orchestration -->|12| symbolic
   scripts -->|11| symbolic
   orchestration -->|10| rl
   scripts -->|10| orchestration
   scripts -->|10| subsymbolic
-  orchestration -->|9| symbolic
   orchestration -->|5| data
   data -->|3| rl
   rl -->|3| utils
@@ -433,19 +433,19 @@ graph TD
 | `subsymbolic.subsymbolic_module` | 8 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
-| `symbolic.cell_features` | 7 |
+| `symbolic.cell_features` | 8 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 4 |
 | `symbolic.invariants` | 6 |
 | `symbolic.macro_bank` | 4 |
-| `symbolic.object_transitions` | 3 |
+| `symbolic.object_transitions` | 4 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 12 |
+| `symbolic.selectors` | 14 |
 | `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |

@@ -52,6 +52,7 @@ ARMS: Tuple[str, ...] = (
     "residual_controlled",
     "code_controlled",
     "residual_code",
+    "perception_code",
 )
 
 AskFn = Callable[[str, int], str]
@@ -728,18 +729,128 @@ _CODE_HELPERS_SPEC = (
 )
 
 
+def format_object_perception(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+    max_objects: int = 14,
+) -> str:
+    """Deterministic Core Knowledge object-transition perception report (~150-250 tokens).
+
+    Gives code-synthesis arms an explicit view of objects (colours, sizes, bboxes,
+    holes) and Example-1 input->output object transitions so the LLM does not have
+    to mentally segment large 20x20-30x30 ASCII grids from scratch.
+    """
+    from symbolic.cell_features import background as bg_of
+    from symbolic.object_transitions import analyze_object_transitions
+    from symbolic.selectors import pieces_of
+
+    if not pairs:
+        return ""
+    bgs = [bg_of(inp) for inp, _ in pairs]
+    trans = analyze_object_transitions(pairs, bgs)
+    lvl = trans.best_level
+    parts = []
+    if trans.unchanged_frac > 0.02:
+        parts.append(f"{trans.unchanged_frac * 100:.0f}% unchanged")
+    if trans.recolored_frac > 0.02:
+        ctx = " (contextual: 1 col -> multi)" if trans.contextual_recolor > 0.02 else ""
+        parts.append(f"{trans.recolored_frac * 100:.0f}% recolored{ctx}")
+    if trans.moved_frac > 0.02:
+        top_dirs = sorted(trans.direction_weights.items(), key=lambda kv: -kv[1])[:3]
+        d_txt = ",".join(f"{d}:{w:.1f}" for d, w in top_dirs if w > 0.05)
+        parts.append(f"{trans.moved_frac * 100:.0f}% moved" + (f" ({d_txt})" if d_txt else ""))
+    if trans.turned_frac > 0.02:
+        parts.append(f"{trans.turned_frac * 100:.0f}% turned/flipped")
+    if trans.copied_frac > 0.02:
+        parts.append(f"{trans.copied_frac * 100:.0f}% copied")
+    if trans.deleted_frac > 0.02:
+        parts.append(f"{trans.deleted_frac * 100:.0f}% deleted")
+    if trans.added_frac > 0.02:
+        parts.append(f"{trans.added_frac * 100:.0f}% added")
+    summary = ", ".join(parts) if parts else "shape-changing / global redraw"
+    lines = [f"- Object segmentation (level={lvl}, bg={bgs[0]}): {summary}."]
+
+    def _fmt_piece(p) -> str:
+        h_txt = f",h={p.holes}" if getattr(p, "holes", 0) else ""
+        return f"c={p.main_colour},sz={p.size},box=({p.min_i}:{p.max_i},{p.min_j}:{p.max_j}){h_txt}"
+
+    # Compact Example-1 object diff when segmentation is clean (not pixel-soup)
+    inp0, out0 = pairs[0]
+    in_pcs = pieces_of(inp0, bgs[0], lvl)
+    out_pcs = pieces_of(out0, bg_of(out0), lvl)
+    if 1 <= len(in_pcs) <= max_objects and 1 <= len(out_pcs) <= max_objects:
+        out_by_coords = {p.coords: j for j, p in enumerate(out_pcs)}
+        used_in, used_out = set(), set()
+        recol, moved, unch = [], [], 0
+        for i, ip in enumerate(in_pcs):
+            j = out_by_coords.get(ip.coords)
+            if j is not None and j not in used_out:
+                used_in.add(i)
+                used_out.add(j)
+                op = out_pcs[j]
+                if ip.main_colour == op.main_colour and ip.colours == op.colours:
+                    unch += 1
+                else:
+                    recol.append(f"[{_fmt_piece(ip)} -> c={op.main_colour}]")
+        out_by_shape = {}
+        for j, op in enumerate(out_pcs):
+            if j not in used_out:
+                out_by_shape.setdefault(op.shape, []).append(j)
+        for i, ip in enumerate(in_pcs):
+            if i in used_in:
+                continue
+            cands = out_by_shape.get(ip.shape)
+            if not cands:
+                continue
+            best_j = min(
+                cands,
+                key=lambda j: (
+                    out_pcs[j].main_colour != ip.main_colour,
+                    abs(out_pcs[j].min_i - ip.min_i) + abs(out_pcs[j].min_j - ip.min_j),
+                ),
+            )
+            cands.remove(best_j)
+            used_in.add(i)
+            used_out.add(best_j)
+            op = out_pcs[best_j]
+            moved.append(f"[{_fmt_piece(ip)} -> dr={op.min_i - ip.min_i:+d},dc={op.min_j - ip.min_j:+d}]")
+        deleted = [_fmt_piece(in_pcs[i]) for i in range(len(in_pcs)) if i not in used_in]
+        added = [_fmt_piece(out_pcs[j]) for j in range(len(out_pcs)) if j not in used_out]
+        ex_bits = [f"unchanged={unch}"]
+        if recol:
+            ex_bits.append("recolored=" + "; ".join(recol[:6]))
+        if moved:
+            ex_bits.append("moved=" + "; ".join(moved[:6]))
+        if deleted:
+            ex_bits.append("deleted=" + "; ".join(deleted[:5]))
+        if added:
+            ex_bits.append("added=" + "; ".join(added[:5]))
+        lines.append("- Example 1 object transitions: " + " | ".join(ex_bits))
+
+    te_bg = bg_of(test_input)
+    te_pcs = pieces_of(test_input, te_bg, lvl)
+    if 1 <= len(te_pcs) <= max_objects:
+        lines.append(
+            f"- Test input objects ({len(te_pcs)}, level={lvl}, bg={te_bg}): "
+            + "; ".join(_fmt_piece(p) for p in te_pcs[:max_objects])
+        )
+    return "\n".join(lines)
+
+
 def build_code_induce_prompt(
     pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
     test_input: np.ndarray,
     contract: str,
     residual_note: Optional[str] = None,
+    perception_note: Optional[str] = None,
 ) -> str:
     note = f"\nNote: {residual_note}\n" if residual_note else ""
+    perc = f"\n\nCore Knowledge object perception:\n{perception_note}" if perception_note else ""
     return (
         "Write a general Python function `def transform(grid: np.ndarray) -> np.ndarray:` that solves "
         "this ARC grid puzzle for EVERY training example and generalizes to the test input. "
         "Do NOT hardcode example-specific coordinates or sizes."
-        f"{note}\n\nVerified facts across all examples:\n{contract}\n\n"
+        f"{note}\n\nVerified facts across all examples:\n{contract}{perc}\n\n"
         f"{_CODE_HELPERS_SPEC}\n\n"
         f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
         f"Test Input:\n{format_grid_compact(test_input)}\n\n"
@@ -857,7 +968,7 @@ def run_controlled_protocol(
     active_pairs = [(np.asarray(i, dtype=int), np.asarray(o, dtype=int)) for i, o in pairs]
     active_test = np.asarray(test_input, dtype=int)
     residual_note: Optional[str] = None
-    if cfg.arm in ("residual_controlled", "residual_code") and residual is not None:
+    if cfg.arm in ("residual_controlled", "residual_code", "perception_code") and residual is not None:
         active_pairs = residual.train_pairs
         active_test = residual.test_input
         residual_note = residual.description
@@ -895,10 +1006,16 @@ def run_controlled_protocol(
         res.seconds = round(time.perf_counter() - began, 2)
         return res
 
-    # ---- Arms E/F: verified Python code synthesis (`code_controlled` / `residual_code`) ----
-    if cfg.arm in ("code_controlled", "residual_code"):
+    # ---- Arms E/F/G: verified Python code synthesis (`code_controlled` / `residual_code` / `perception_code`) ----
+    if cfg.arm in ("code_controlled", "residual_code", "perception_code"):
         contract = format_invariants_contract(active_pairs, active_test, invariants=inv)
-        prompt = build_code_induce_prompt(active_pairs, active_test, contract, residual_note=residual_note)
+        perception_note = (
+            format_object_perception(active_pairs, active_test) if cfg.arm == "perception_code" else None
+        )
+        prompt = build_code_induce_prompt(
+            active_pairs, active_test, contract,
+            residual_note=residual_note, perception_note=perception_note,
+        )
         best_grid: Optional[np.ndarray] = None
         best_acc = -1.0
         best_exact = False
@@ -915,9 +1032,9 @@ def run_controlled_protocol(
             reply, dt = call_llm(stage, cur_prompt, cfg.code_max_tokens)
             code = extract_python_code(reply)
             if attempt == 0:
-                res.hypothesis = (code or reply).strip()[:1200]
+                res.hypothesis = (code or reply).strip()[:4000]
             else:
-                res.revised_hypothesis = (code or reply).strip()[:1200]
+                res.revised_hypothesis = (code or reply).strip()[:4000]
 
             if not code:
                 last_code = ""

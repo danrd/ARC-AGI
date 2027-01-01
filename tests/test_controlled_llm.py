@@ -320,3 +320,27 @@ def test_controlled_llm_eval_cascade_skips_when_no_residual(tmp_path):
     assert len(rows) == 1 and rows[0]["arm"] == "code_controlled"
     assert rows[0]["pred"] is not None
 
+
+def test_perception_code_injects_object_transitions():
+    from orchestration.controlled_llm import format_object_perception
+
+    inp = np.zeros((6, 6), dtype=int)
+    inp[1:3, 1:3] = 2
+    out = np.zeros((6, 6), dtype=int)
+    out[1:3, 1:3] = 5
+    perc = format_object_perception([(inp, out)], inp)
+    assert "recolored" in perc and "c=2" in perc and "-> c=5" in perc
+
+    seen_prompts = []
+
+    def stub_ask(prompt: str, max_tokens: int) -> str:
+        seen_prompts.append(prompt)
+        return "```python\ndef transform(grid):\n    return np.where(grid == 2, 5, grid)\n```"
+
+    res = run_controlled_protocol(
+        [(inp, out)], inp, ask_fn=stub_ask,
+        config=ControlledConfig(arm="perception_code"),
+    )
+    assert res.train_check_passed and res.grid is not None and np.array_equal(res.grid, out)
+    assert "Core Knowledge object perception:" in seen_prompts[0]
+

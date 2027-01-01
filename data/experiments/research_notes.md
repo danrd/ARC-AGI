@@ -180,11 +180,15 @@ Core Knowledge gaps in `rl/reactive_policy.py`:
   - **Ensemble:** `3 / 3 ->` **`4 / 4` (`100.0%`, `0 FP`)** (`modules 2/2`,
     `program 2/2`).
 - **ARC-1 eval (400 tasks):**
-  - Stage 2 `reactive_policy`: **`6 / 7 @1` (`85.7%`, `LOO = 1.0: 4/4 = 100%`)**
-    — gained unique task **`1e81d6f9`** (`LOO = 3/3`, `lens = [3, 5, 5] -> 4`
-    steps, `0.81s`): `((is_col_inside_other and not inside_other)) -> erase`.
-  - **Total `ProgramRLModule`:** **`48 / 55 @1` (`87.3%`, `23` unique)**;
-    **4-module `agree` ensemble:** `114 ->` **`115 / 400`** (oracle **`117 / 400`**).
+  - Stage 2 `reactive_policy` (3-pass narrowing with spatial/morphological Core
+    Knowledge actions `extend_{N,S,E,W}`, `connect_same_col`, `fill_bbox`,
+    `hollow_interior`, `dock_aligned_{diff,same}` in Pass 2 +
+    `has_unique_touch_col`): **`8 / 10 @1`** (gaining **`fc754716`**, `LOO=4/4`,
+    `0.11s` via `gravity_N` + `extend_S/E/W` + `hollow_interior`, and
+    **`d931c21c`**, `LOO=3/4`, `1.03s` via `fill_bbox` + `has_unique_touch_col`
+    + `contour_2` + `fillholes_3` — **unique across all 4 sources**!).
+  - **Total `ProgramRLModule`:** **`49 / 56 @1` (`87.5%`, `23` unique)**;
+    ARC-2 Stage 2 holds **`2 / 2` (`100.0%`, `0 FP`)** with zero regressions.
 - **Negative probe — `diff-shape` Stage-2 handoff (`0 / 76`):**
   - Tested chaining `reachable_shape_candidates[:2] -> solve_reactive_policy` across
     all 76 unsolved `diff-shape` eval tasks (`14` ARC-2, `62` ARC-1): **`0 / 14`**
@@ -214,11 +218,12 @@ version (`MacroBank.top_program_macros` + `_probe_program_macros` in
 **Takeaway:** Within-distribution online macro promotion reliably lifts search
 closeness (`+0.0115` across all 400 tasks, both seeds) and with executable
 multi-step macro chunks pushes median solution speedup from `1.16–1.25×` up to
-**`1.31–1.40×`** (`0.125s -> 0.054–0.062s`) with zero gradient updates. The
-`0.15s` chunk-probe overhead costs 1 borderline task (`32e9702f`) under a tight
-`2.0s` cap (`27 -> 26`), indicating the probe budget should be scaled down or
-gated to tasks with matching shape/colour-delta signatures. Direct transfer of
-ARC-1 macros to ARC-2 remains neutral.
+**`1.31–1.40×`** (`0.125s -> 0.054–0.062s`) with zero gradient updates.
+Signature-gating `_probe_program_macros` with a single cached `root_prior` and a
+`0.03s` budget cap removes redundant probe overhead cleanly (while diagnostic
+testing on `32e9702f` confirmed the borderline `2.0s` miss is from bank family
+reordering rather than probe latency). Direct transfer of ARC-1 macros to ARC-2
+remains neutral.
 
 ---
 
@@ -241,22 +246,30 @@ Knowledge helpers `np`, `ndimage`, `background`, `pieces_of`) — on the ARC-1
 | ARC-1 `residual_controlled` | 24 | **6** | `0 / 1` (0%) | 22 | 22 | 22 | `83.2%` | 4.21 | 10.9 |
 | ARC-1 **`code_controlled`** | 24 | **10** | **`9 / 9` (100%)** | 23 | 23 | 23 | `86.7%` | 2.58 | 14.7 |
 | ARC-1 **`residual_code`** | 24 | **8** | **`7 / 7` (100%)** | 22 | 22 | 22 | `81.7%` | 2.54 | 13.2 |
+| ARC-1 **`perception_code`** | 24 | **10** | **`9 / 9` (100%)** | **24** | **24** | **24** | **`88.5%`** | 2.71 | 21.9 |
 | ARC-2 `baseline_1pass` | 20 | **0** | — | 12 | 8 | 11 | `34.0%` | 1.00 | 4.4 |
 | ARC-2 `induce_apply` | 20 | **0** | — | 18 | 12 | 18 | `51.1%` | 2.20 | 6.4 |
 | ARC-2 `controlled_full` | 20 | **0** | `0 / 0` | **20** | **16** | **18** | **`66.1%`** | 4.15 | 10.8 |
 | ARC-2 `residual_controlled` | 20 | **0** | `0 / 0` | 19 | 14 | 17 | `55.6%` | 4.25 | 11.7 |
 | ARC-2 `code_controlled` (panel) | 20 | **0** | `0 / 1` (0%) | 17 | 13 | 16 | `54.1%` | 2.90 | 18.2 |
 | ARC-2 `residual_code` (panel) | 20 | **0** | `0 / 1` (0%) | 17 | 13 | 16 | `53.7%` | 2.90 | 21.5 |
+| ARC-2 **`perception_code` (panel)** | 20 | **0** | `0 / 1` (0%) | 18 | 14 | 17 | `56.9%` | 2.90 | 26.1 |
 | ARC-2 **`code_controlled` (all 120)** | 120 | **1** | **`1 / 2` (50%)** | 101 | 83 | 98 | `52.8%` | 2.98 | 20.9 |
 | ARC-1 **`code_controlled` (all 400, fp8)** | 400 | **89** | **`75 / 81` (92.6%)** | 367 | 350 | 359 | `71.9%` | 2.77 | 35.6 |
 | ARC-1 **`residual_code` cascade (17 w/ prefix)** | 17 | **2** | **`1 / 1` (100%)** | 14 | 14 | 14 | `68.4%` | 2.94 | 42.1 |
 
 **Key findings:**
-- **Code synthesis doubles non-reasoning LLM solves with 100% ARC-1 panel calibration:**
-  `code_controlled` jumps from `5/24` (`20.8%`) to **`10 / 24` (`41.7%`)** on
-  the ARC-1 panel in just `2.58` short non-reasoning calls — matching ~42.5% of
-  heavy 10k-token `<think>` runs at ~5× fewer tokens — while **all `9 / 9`
-  (`100%`)** train-verified programs generalise exact to the hidden test input.
+- **Core Knowledge perception bridge (`perception_code`):** injecting the
+  compact deterministic `object_transitions` summary (`format_object_perception`)
+  + RL residual prefix lifts structural validity to **`24/24` (`100%`)** on the
+  ARC-1 panel with the highest cell accuracy of all 7 arms (**`88.5%`**),
+  `9/9 (100%)` train-check calibration, uniquely solves **`00dbd492`**
+  (`train_ok=True`, 2 calls), solves `32e9702f` in **1 single call** (`7.58s`,
+  `res=True`), and brings the verified `code_controlled -> perception_code`
+  panel cascade to **`12 / 24` (`50.0%`, `12/12 = 100%` precision)**. On the
+  ARC-2 panel it outperforms both `code_controlled` and `residual_code` on
+  `parsed` (`18/20`), `shape_ok` (`14/20`), `inv_ok` (`17/20`), and cell
+  accuracy (`54.1% -> 56.9%`), though exact ARC-2 solves remain `0/20`.
 - **Full 400-task ARC-1 cascade (`runs/controlled_llm_arc1_full400_openrouter.jsonl`,
   `--quantizations fp8 --cascade --zero-shot-prior`, 0 API errors):**
   - `code_controlled -> residual_code` solves **`90 / 400`** unique tasks across
@@ -265,23 +278,23 @@ Knowledge helpers `np`, `ndimage`, `background`, `pieces_of`) — on the ARC-1
     and **`5b6cbef5`** via `fractal_tile`), and **`76 / 82` (`92.7%` precision)**
     on strictly train-verified programs (`train_check_passed = True`) — nearly
     **2× more solves and 8× higher precision** than the prior raw-grid LLM
-    (`39 / 336`, `11.6%`) with zero `<think>` tokens.
+    (`39 / 336`, `11.6%`) with zero `<think>` tokens. Of the 6 verified FPs,
+    4 are minor edge cases (`94–98%` cell accuracy) and only 2 overfit colour
+    constants (`9a4bb226`, `6ea4a07e`).
   - **4-source ensemble jump (`benchmark_summary.md`, strictly verified-only
-    discipline across all 4 sources):**
+    discipline across all 4 sources, including `d931c21c` from Stage-2 RL):**
     - `modules`: **`44 / 47`** (`93.6%`, `22` unique)
-    - `program` (RL): **`48 / 55`** (`87.3%`, `22` unique)
+    - `program` (RL): **`49 / 56`** (`87.5%`, `23` unique)
     - `rules`: **`30 / 32`** (`93.8%`, `5` unique)
     - `llm` (verified code cascade): **`76 / 82`** (`92.7%`, `51` unique)
-    - **Oracle union:** `117 ->` **`139 / 400`** (`92.1%` precision);
-      **`agree` (`cap = ∞`):** `115 / 367` (`31.3%`) → **`138 / 151` (`91.4%`
-      overall precision, `39 / 39 = 100.0%` on multi-source agreements, capturing
-      99.3% of oracle union!)**.
+    - **Oracle union:** `117 ->` **`140 / 400`** (`92.1%` precision);
+      **`agree` (`cap = ∞`):** **`139 / 152 @1` (`91.4%` precision, `39 / 39 =
+      100.0%` on multi-source agreements)** and **`140 / 152 @2` (`pass@2`,
+      capturing 100.0% of verified oracle union!)**.
   - **With unverified parsed fallback (`--include-unverified`, `llm: 90/369`):**
-    oracle union reaches **`148 / 400` (`37.0%`)** and `agree` reaches
-    **`147 / 374` (`36.8%` @1)** — `+32` tasks above the prior `115/400`
-    baseline. We store the strictly verified-only predictions in
-    `source_answers_eval.json` so every source operates under identical
-    deterministic train verification.
+    oracle union reaches **`149 / 400` (`37.3%`)**, `agree` reaches
+    **`148 / 375 @1`** and **`149 / 400 @2`** — `+33` `@1` / `+34` `@2` tasks
+    above the prior `115/400` baseline.
 - **Full ARC-2 `code_controlled` (`N = 120`) & provider variance:** across all
   120 ARC-2 evaluation tasks, `code_controlled` achieved `train_check_passed` on
   `2` tasks: **`45a5af55`** (`solved = True`, 3 calls — unique to LLM, unsolved

@@ -465,12 +465,12 @@ def _probe_program_macros(
     prior_fn=None,
     max_macros: int = 12,
     top_names_per_step: int = 2,
-    max_seconds: float = 0.15,
+    max_seconds: float = 0.03,
 ) -> Optional[Found]:
-    """Execute top colour-abstracted multi-step templates from `bank.program_macros`
-    as atomic macro chunks by instantiating each step's family with the highest-prior
-    colours/directions on the current position. Returns a `Found` immediately if any
-    chunk solves all training pairs."""
+    """Execute signature-compatible colour-abstracted multi-step templates from
+    `bank.program_macros` as atomic macro chunks by instantiating each step's
+    family with the highest-prior colours/directions. Returns a `Found`
+    immediately if any chunk solves all training pairs."""
     macros = bank.top_program_macros(limit=max_macros)
     if not macros:
         return None
@@ -480,6 +480,20 @@ def _probe_program_macros(
     for name in env.names:
         by_family.setdefault(family_of(name), []).append(name)
     start = env.start()
+    root_prior = prior_fn(env, start) if prior_fn is not None else None
+    ranked_by_fam: Dict[str, List[str]] = {}
+    fam_top_prob: Dict[str, float] = {}
+    for fam, cands in by_family.items():
+        if root_prior is not None:
+            scored = sorted(((root_prior.name_prior(n), n) for n in cands), reverse=True)
+            fam_top_prob[fam] = scored[0][0] if scored else 0.0
+            ranked_by_fam[fam] = [n for _, n in scored[:top_names_per_step]]
+        else:
+            fam_top_prob[fam] = 1.0
+            ranked_by_fam[fam] = cands[:top_names_per_step]
+
+    # Gate out macros whose families have near-zero prior on this task
+    min_fam_prob = 0.015 if root_prior is not None else 0.0
     steps_used = 0
 
     for macro in macros:
@@ -487,28 +501,22 @@ def _probe_program_macros(
             break
         if len(macro.steps) > env.max_steps:
             continue
+        if any(fam not in ranked_by_fam or fam_top_prob.get(fam, 0.0) < min_fam_prob for fam, _, _, _ in macro.steps):
+            continue
         # Beam of partial macro executions: [(path, position)]
         frontier = [([], start)]
         for fam, lv_s, first, second in macro.steps:
             if time.process_time() >= deadline or not frontier:
                 break
-            candidates = by_family.get(fam)
-            if not candidates:
-                frontier = []
-                break
             lv = _parse_level(lv_s)
             if lv not in env.levels:
                 frontier = []
                 break
+            ranked = ranked_by_fam[fam]
             nxt_frontier = []
             for path, pos in frontier[:4]:
                 if time.process_time() >= deadline:
                     break
-                if prior_fn is not None and len(candidates) > top_names_per_step:
-                    prior = prior_fn(env, pos)
-                    ranked = sorted(candidates, key=lambda n: -prior.name_prior(n))[:top_names_per_step]
-                else:
-                    ranked = candidates[:top_names_per_step]
                 for concrete_name in ranked:
                     act = Action(concrete_name, lv, first, second if env.takes_two(concrete_name) else None)
                     steps_used += 1
@@ -567,18 +575,21 @@ def search_shape_program(
         active_prior_fn = lambda e, p: task_diff_prior(e, p, bank=bank)  # noqa: E731
 
     def run_env(env: ProgramEnv, budget_s: float) -> Found:
+        rem = budget_s
         if bank is not None and bank.program_macros:
-            macro_hit = _probe_program_macros(env, bank, prior_fn=active_prior_fn, max_seconds=min(0.15, budget_s * 0.15))
+            t_probe = time.process_time()
+            macro_hit = _probe_program_macros(env, bank, prior_fn=active_prior_fn, max_seconds=min(0.03, budget_s * 0.03))
             if macro_hit is not None and macro_hit.solved:
                 return macro_hit
+            rem = max(0.05, budget_s - (time.process_time() - t_probe))
         if search_kind == "progressive":
-            f = progressive_beam_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
+            f = progressive_beam_search(env, seconds=rem, rng=rng, prior_fn=active_prior_fn)
         elif search_kind == "best_first":
-            f = best_first_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
+            f = best_first_search(env, seconds=rem, rng=rng, prior_fn=active_prior_fn)
         elif search_kind == "two_phase":
-            f = two_phase_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
+            f = two_phase_search(env, seconds=rem, rng=rng, prior_fn=active_prior_fn)
         else:
-            f = beam_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
+            f = beam_search(env, seconds=rem, rng=rng, prior_fn=active_prior_fn)
         if f.solved:
             f.path = simplify_program(env, f.path)
         return f

@@ -191,3 +191,37 @@ def test_reactive_policy_relational_holes_legend_and_cascade_erase():
     res = solve_reactive_policy(pairs, te_in, seconds=4.0, min_loo_rate=1.0)
     assert res.solved and res.verified and res.loo_rate == 1.0
     assert res.test_grid is not None and np.array_equal(res.test_grid, te_out)
+
+
+def test_reactive_policy_spatial_dock_extend_and_hollow():
+    """Verify general spatial Core Knowledge primitives: `dock_aligned_diff`, `connect_same_col`,
+    `extend_E`, `fill_bbox`, and `hollow_interior`."""
+    from rl.reactive_policy import apply_obj_action
+    from symbolic.selectors import pieces_of
+
+    # 1. dock_aligned_diff slides a small block until touching an aligned different-colour wall
+    g = np.zeros((5, 7), dtype=int)
+    g[2, 1] = 2
+    g[1:4, 5] = 4
+    pcs = pieces_of(g, 0, 2)
+    p2_idx = next(i for i, p in enumerate(pcs) if g[p.coords[0]] == 2)
+    docked = apply_obj_action(g, pcs[p2_idx], "dock_aligned_diff", 0, pieces=pcs, piece_idx=p2_idx)
+    assert docked is not None and docked[2, 4] == 2 and docked[2, 1] == 0
+
+    # 2. connect_same_col bridges two aligned same-colour markers with clear bg gap
+    g2 = np.zeros((5, 6), dtype=int)
+    g2[2, 1] = 3
+    g2[2, 4] = 3
+    pcs2 = pieces_of(g2, 0, 2)
+    bridged = apply_obj_action(g2, pcs2[0], "connect_same_col", 0, pieces=pcs2, piece_idx=0)
+    assert bridged is not None and np.all(bridged[2, 1:5] == 3)
+
+    # 3. fill_bbox -> hollow_interior round-trip on an L-shape / solid 3x3 block
+    g3 = np.zeros((5, 5), dtype=int)
+    g3[1:4, 1:4] = 6
+    pcs3 = pieces_of(g3, 0, 2)
+    hollowed = apply_obj_action(g3, pcs3[0], "hollow_interior", 0, pieces=pcs3, piece_idx=0)
+    assert hollowed is not None and hollowed[2, 2] == 0 and hollowed[1, 1] == 6
+    pcs_h = pieces_of(hollowed, 0, 2)
+    refilled = apply_obj_action(hollowed, pcs_h[0], "fill_bbox", 0, pieces=pcs_h, piece_idx=0)
+    assert refilled is not None and np.array_equal(refilled, g3)

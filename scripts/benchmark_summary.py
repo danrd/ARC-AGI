@@ -73,15 +73,17 @@ def summarise_split(dataset: str, split: str, answers_path: Path) -> str:
 
     lines += [
         "",
-        "| Rule cost cap | Strategy | Right @1 | Answered | Breakdown (`[right, answered]`) |",
-        "| --- | --- | ---: | ---: | --- |",
+        "| Rule cost cap | Strategy | Right @1 | Right @2 | Answered | Breakdown (`[right, answered]`) |",
+        "| --- | --- | ---: | ---: | ---: | --- |",
     ]
     for limit in (2, 3, 4, 5, float("inf")):
         cap = "∞" if limit == float("inf") else f"≤ {limit}"
+        p2 = sel.score_pass2(tasks, solutions, limit)["right"]
         for strat in ("cascade", "agree"):
             res = sel.score(tasks, solutions, strat, limit)
             breakdown = ", ".join(f"`{k}`: {v[0]}/{v[1]}" for k, v in res["by_source"].items())
-            lines.append(f"| {cap} | `{strat}` | **{res['right']}** | {res['answered']} | {breakdown} |")
+            p2_col = f"**{p2}**" if strat == "agree" else "—"
+            lines.append(f"| {cap} | `{strat}` | **{res['right']}** | {p2_col} | {res['answered']} | {breakdown} |")
     return "\n".join(lines)
 
 

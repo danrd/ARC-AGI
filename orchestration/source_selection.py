@@ -49,6 +49,30 @@ def agree(answers: Dict[str, Tuple[np.ndarray, Optional[float]]], limit: float =
     return cascade(answers, limit, order)
 
 
+def top2(answers: Dict[str, Tuple[np.ndarray, Optional[float]]], limit: float = float("inf"),
+         order: Sequence[str] = ORDER) -> Tuple[Tuple[str, np.ndarray], ...]:
+    """Up to two distinct candidate grids ranked by multi-source agreement, then `order`."""
+    ranked = []
+    for idx, source in enumerate(order):
+        if source not in answers:
+            continue
+        grid, cost = answers[source]
+        if source == "rules" and cost is not None and cost > limit:
+            continue
+        votes = sum(same(grid, answers[other][0]) for other in order if other in answers)
+        ranked.append((votes, -idx, source, grid))
+    ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    picked = []
+    for votes, _, source, grid in ranked:
+        if any(same(grid, prev[1]) for prev in picked):
+            continue
+        label = ("agree:" + source) if votes >= 2 else source
+        picked.append((label, grid))
+        if len(picked) == 2:
+            break
+    return tuple(picked)
+
+
 STRATEGIES = {"cascade": cascade, "agree": agree}
 
 
@@ -69,3 +93,18 @@ def score(per_task: Dict[str, Dict[str, Tuple[np.ndarray, Optional[float]]]], so
         counts[0] += ok
         counts[1] += 1
     return {"right": right, "answered": answered, "by_source": by}
+
+
+def score_pass2(per_task: Dict[str, Dict[str, Tuple[np.ndarray, Optional[float]]]], solutions: Dict[str, np.ndarray],
+                limit: float = float("inf")) -> Dict[str, int]:
+    """ARC Prize 2-attempt (`pass@2`) score using `top2` distinct grids."""
+    right, answered = 0, 0
+    for task, answers in per_task.items():
+        attempts = top2(answers, limit)
+        if not attempts:
+            continue
+        answered += 1
+        sol = np.asarray(solutions[task])
+        if any(same(np.asarray(grid), sol) for _, grid in attempts):
+            right += 1
+    return {"right": right, "answered": answered}

@@ -78,6 +78,41 @@ def _rule_answer(task_id, split=SPLIT, dataset="ARC"):
     return task_id, (guesses[0].tolist(), found[0].cost) if guesses else None
 
 
+def controlled_llm_answers(paths, verified_only: bool = True):
+    """Load test predictions from `controlled_llm_eval.py` JSONL logs (`pred` field).
+
+    Prefers `train_check_passed` rows (in arm order); when `verified_only=False`,
+    falls back to the highest-accuracy parsed grid (`invariants_ok` tie-break).
+    """
+    by_task = {}
+    for path in paths:
+        if not Path(path).exists():
+            continue
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if "task" in row and row.get("pred") is not None:
+                by_task.setdefault(row["task"], []).append(row)
+    out = {}
+    for task_id, rows in by_task.items():
+        verified = [r for r in rows if r.get("train_check_passed")]
+        if verified:
+            out[task_id] = verified[0]["pred"]
+        elif not verified_only:
+            ranked = sorted(
+                rows,
+                key=lambda r: (
+                    bool(r.get("invariants_ok")),
+                    float(r.get("train_check_accuracy") or 0.0),
+                    r.get("arm") == "residual_code",
+                ),
+                reverse=True,
+            )
+            out[task_id] = ranked[0]["pred"]
+    return out
+
+
 def llm_answers():
     from orchestration.llm_only import read_grid
     from orchestration.rule_report import LLM_RUN
@@ -217,6 +252,10 @@ def main():
     parser.add_argument("--program-seconds", type=float, default=15.0)
     parser.add_argument("--program-search", choices=("beam", "progressive", "two_phase"), default="two_phase")
     parser.add_argument("--llm-jsonl", default=None, help="optional llm_hosted/llm_only JSONL for the `llm` source")
+    parser.add_argument("--add-controlled-llm", nargs="+", default=None,
+                        help="replace only the `llm` source in --answers from controlled_llm_eval JSONL file(s)")
+    parser.add_argument("--include-unverified", action="store_true",
+                        help="with --add-controlled-llm, include parsed grids that did not pass train_check")
     parser.add_argument("--score-only", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
@@ -224,6 +263,10 @@ def main():
         answers = json.loads(Path(args.answers).read_text()) if Path(args.answers).exists() else {}
         answers["program"] = program_answers(args.workers, split=args.split, dataset=args.dataset,
                                              seconds=args.program_seconds, search_kind=args.program_search)
+        Path(args.answers).write_text(json.dumps(answers) + "\n")
+    elif args.add_controlled_llm:
+        answers = json.loads(Path(args.answers).read_text()) if Path(args.answers).exists() else {}
+        answers["llm"] = controlled_llm_answers(args.add_controlled_llm, verified_only=not args.include_unverified)
         Path(args.answers).write_text(json.dumps(answers) + "\n")
     elif not args.score_only:
         Path(args.answers).write_text(json.dumps(make_answers(args.workers, args.transform_glob, args.split,

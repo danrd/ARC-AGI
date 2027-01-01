@@ -6,26 +6,26 @@
 
 | Source | Answered | Right @1 | Precision | Unique @1 |
 | --- | ---: | ---: | ---: | ---: |
-| `modules` | 47 | **44** | 93.6% | 26 |
-| `program` | 55 | **48** | 87.3% | 23 |
-| `rules` | 32 | **30** | 93.8% | 6 |
-| `llm` | 336 | **39** | 11.6% | 29 |
-| **Oracle union** | 367 | **117** | 31.9% | — |
+| `modules` | 47 | **44** | 93.6% | 22 |
+| `program` | 55 | **48** | 87.3% | 22 |
+| `rules` | 32 | **30** | 93.8% | 5 |
+| `llm` | 82 | **76** | 92.7% | 51 |
+| **Oracle union** | 151 | **139** | 92.1% | — |
 
-**Pairwise overlaps (right @1):** `modules` ∩ `program` = 12, `modules` ∩ `rules` = 10, `modules` ∩ `llm` = 6, `program` ∩ `rules` = 20, `program` ∩ `llm` = 4, `rules` ∩ `llm` = 4
+**Pairwise overlaps (right @1):** `modules` ∩ `program` = 12, `modules` ∩ `rules` = 10, `modules` ∩ `llm` = 17, `program` ∩ `rules` = 20, `program` ∩ `llm` = 12, `rules` ∩ `llm` = 13
 
 | Rule cost cap | Strategy | Right @1 | Answered | Breakdown (`[right, answered]`) |
 | --- | --- | ---: | ---: | --- |
-| ≤ 2 | `cascade` | **110** | 366 | `modules`: 44/47, `program`: 35/40, `llm`: 29/276, `rules`: 2/3 |
-| ≤ 2 | `agree` | **111** | 366 | `agree:modules`: 18/18, `modules`: 26/28, `agree:program`: 13/13, `program`: 23/28, `agree:rules`: 2/2, `llm`: 27/274, `rules`: 2/3 |
-| ≤ 3 | `cascade` | **111** | 367 | `modules`: 44/47, `program`: 35/40, `llm`: 28/274, `rules`: 4/6 |
-| ≤ 3 | `agree` | **112** | 367 | `agree:modules`: 18/18, `modules`: 26/28, `agree:program`: 13/13, `program`: 23/28, `agree:rules`: 2/2, `llm`: 27/273, `rules`: 3/5 |
-| ≤ 4 | `cascade` | **113** | 367 | `modules`: 44/47, `program`: 35/40, `llm`: 28/272, `rules`: 6/8 |
-| ≤ 4 | `agree` | **114** | 367 | `agree:modules`: 18/18, `modules`: 26/28, `agree:program`: 13/13, `program`: 23/28, `agree:rules`: 2/2, `rules`: 5/7, `llm`: 27/271 |
-| ≤ 5 | `cascade` | **113** | 367 | `modules`: 44/47, `program`: 35/40, `llm`: 28/272, `rules`: 6/8 |
-| ≤ 5 | `agree` | **114** | 367 | `agree:modules`: 18/18, `modules`: 26/28, `agree:program`: 13/13, `program`: 23/28, `agree:rules`: 2/2, `rules`: 5/7, `llm`: 27/271 |
-| ∞ | `cascade` | **114** | 367 | `modules`: 44/47, `program`: 35/40, `rules`: 8/10, `llm`: 27/270 |
-| ∞ | `agree` | **115** | 367 | `agree:modules`: 18/18, `modules`: 26/28, `agree:program`: 13/13, `program`: 23/28, `agree:rules`: 2/2, `rules`: 6/8, `llm`: 27/270 |
+| ≤ 2 | `cascade` | **133** | 146 | `modules`: 44/47, `program`: 35/40, `llm`: 52/56, `rules`: 2/3 |
+| ≤ 2 | `agree` | **134** | 146 | `agree:modules`: 22/22, `modules`: 22/24, `agree:program`: 14/14, `program`: 22/27, `agree:rules`: 3/3, `rules`: 1/2, `llm`: 50/54 |
+| ≤ 3 | `cascade` | **134** | 148 | `modules`: 44/47, `program`: 35/40, `llm`: 51/55, `rules`: 4/6 |
+| ≤ 3 | `agree` | **135** | 148 | `agree:modules`: 22/22, `modules`: 22/24, `agree:program`: 14/14, `program`: 22/27, `agree:rules`: 3/3, `rules`: 2/4, `llm`: 50/54 |
+| ≤ 4 | `cascade` | **136** | 150 | `modules`: 44/47, `program`: 35/40, `llm`: 51/55, `rules`: 6/8 |
+| ≤ 4 | `agree` | **137** | 150 | `agree:modules`: 22/22, `modules`: 22/24, `agree:program`: 14/14, `program`: 22/27, `agree:rules`: 3/3, `rules`: 4/6, `llm`: 50/54 |
+| ≤ 5 | `cascade` | **136** | 150 | `modules`: 44/47, `program`: 35/40, `llm`: 51/55, `rules`: 6/8 |
+| ≤ 5 | `agree` | **137** | 150 | `agree:modules`: 22/22, `modules`: 22/24, `agree:program`: 14/14, `program`: 22/27, `agree:rules`: 3/3, `rules`: 4/6, `llm`: 50/54 |
+| ∞ | `cascade` | **137** | 151 | `modules`: 44/47, `program`: 35/40, `rules`: 8/10, `llm`: 50/54 |
+| ∞ | `agree` | **138** | 151 | `agree:modules`: 22/22, `modules`: 22/24, `agree:program`: 14/14, `program`: 22/27, `agree:rules`: 3/3, `rules`: 5/7, `llm`: 50/54 |
 
 ## ARC2 evaluation (N = 120)
 

@@ -92,6 +92,18 @@ def done_pairs(paths: Iterable[str]) -> set:
     return done
 
 
+def verified_tasks(paths: Iterable[str]) -> set:
+    """Set of `task_id` that already passed deterministic train-check in JSONL files."""
+    passed = set()
+    for path in paths:
+        if not Path(path).exists():
+            continue
+        for row in read_lines(path):
+            if "task" in row and row.get("train_check_passed"):
+                passed.add(row["task"])
+    return passed
+
+
 def grade_grid(grid: Optional[np.ndarray], target: np.ndarray) -> Dict[str, Any]:
     """Exact grid grading matching `orchestration.llm_only.grade`."""
     if grid is None:
@@ -146,14 +158,32 @@ def build_residual_fn(
     return find_residual
 
 
-def make_openai_ask_fn(base_url: str, model: str, api_key: str, timeout: float = 180.0, tries: int = 3) -> AskFn:
+def make_openai_ask_fn(
+    base_url: str,
+    model: str,
+    api_key: str,
+    timeout: float = 180.0,
+    tries: int = 3,
+    provider: Optional[str] = None,
+    quantizations: Optional[Sequence[str]] = None,
+) -> AskFn:
     """OpenAI-compatible `ask_fn` for OpenRouter / vLLM / Ollama (with `reasoning` disabled)."""
     from openai import OpenAI
 
     client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
     def ask(prompt: str, max_tokens: int) -> str:
-        extra = {"reasoning": {"enabled": False}} if "openrouter.ai" in base_url else {}
+        extra: Dict[str, Any] = {}
+        if "openrouter.ai" in base_url:
+            extra["reasoning"] = {"enabled": False}
+            prov: Dict[str, Any] = {}
+            if provider:
+                prov["order"] = [p.strip() for p in provider.split(",") if p.strip()]
+            if quantizations:
+                prov["quantizations"] = list(quantizations)
+                prov.setdefault("sort", "price")
+            if prov:
+                extra["provider"] = prov
         last_exc: Optional[Exception] = None
         for attempt in range(tries):
             try:
@@ -188,12 +218,15 @@ def evaluate_arms(
     skip: Sequence[str] = (),
     use_patch: bool = True,
     residual_fn: Optional[Callable] = None,
+    cascade: bool = False,
     workers: int = 1,
     clock=time.time,
 ) -> List[Dict[str, Any]]:
     """Run every `(task_id, arm)` not yet present in `out_path` or `skip`."""
     challenges, solutions = load_split(split, dataset)
-    finished = done_pairs([out_path, *skip])
+    all_existing = [out_path, *skip]
+    finished = done_pairs(all_existing)
+    already_verified = verified_tasks(all_existing) if cascade else set()
     started = clock()
     records: List[Dict[str, Any]] = []
     residual_cache: Dict[str, Optional[ResidualPrefix]] = {}
@@ -210,10 +243,13 @@ def evaluate_arms(
         pairs = [(np.asarray(p["input"], dtype=int), np.asarray(p["output"], dtype=int)) for p in ch["train"]]
         test_in = np.asarray(ch["test"][0]["input"], dtype=int)
         local_rows: List[Dict[str, Any]] = []
+        task_verified = task_id in already_verified
 
         for arm in arms:
             if (task_id, arm) in finished:
                 continue
+            if cascade and task_verified:
+                break
             if hours is not None and clock() - started > hours * 3600:
                 break
             residual = None
@@ -226,6 +262,8 @@ def evaluate_arms(
                         residual_cache[task_id] = found_res
                 with res_lock:
                     residual = residual_cache[task_id]
+                if cascade and residual is None:
+                    continue
             cfg = ControlledConfig(arm=arm, use_patch=use_patch)
             try:
                 res = run_controlled_protocol(pairs, test_in, ask_fn=ask_fn, config=cfg, residual=residual)
@@ -237,6 +275,8 @@ def evaluate_arms(
                 res = ControlledResult(arm=arm)
                 grades = {"parsed": False, "shape_ok": False, "solved": False, "cells_right": 0.0}
                 err_msg = f"{type(exc).__name__}: {exc}"[:400]
+            if res.train_check_passed:
+                task_verified = True
             row = {
                 "dataset": dataset,
                 "split": split,
@@ -259,7 +299,7 @@ def evaluate_arms(
                 "seconds": res.seconds,
                 "hypothesis": res.hypothesis[:4000],
                 "revised_hypothesis": (res.revised_hypothesis or "")[:4000],
-                "pred": res.grid.tolist() if (res.train_check_passed and res.grid is not None) else None,
+                "pred": res.grid.tolist() if res.grid is not None else None,
                 "trace": [dataclasses.asdict(step) for step in res.trace],
             }
             local_rows.append(row)
@@ -326,10 +366,15 @@ def main() -> int:
     parser.add_argument("--tokenizer", default=None)
     parser.add_argument("--base-url", default=None, help="optional OpenAI-compatible URL (e.g. OpenRouter/vLLM/Ollama)")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY")
+    parser.add_argument("--provider", default=None, help="optional comma-separated OpenRouter provider order")
+    parser.add_argument("--quantizations", nargs="*", default=None,
+                        help="optional OpenRouter quantization filter (e.g. fp8 bf16)")
     parser.add_argument("--dataset", choices=tuple(DATASETS), default="ARC")
     parser.add_argument("--split", choices=["training", "evaluation"], default="evaluation")
     parser.add_argument("--tasks-file", default=None, help="JSON list or {task_id: tag} map")
     parser.add_argument("--arms", nargs="+", default=list(ARMS), choices=list(ARMS))
+    parser.add_argument("--cascade", action="store_true",
+                        help="stop later arms once an earlier arm passes train_check, and skip residual arms when no RL prefix is found")
     parser.add_argument("--no-patch", action="store_true", help="disable sparse PATCH output format")
     parser.add_argument("--rl-seconds", type=float, default=4.0, help="CPU seconds for residual RL prefix search")
     parser.add_argument("--prior", type=Path, default=DEFAULT_PRIOR)
@@ -362,7 +407,10 @@ def main() -> int:
     module = None
     if args.base_url:
         api_key = os.environ.get(args.api_key_env, "not-needed")
-        ask_fn = make_openai_ask_fn(args.base_url, args.model, api_key)
+        ask_fn = make_openai_ask_fn(
+            args.base_url, args.model, api_key,
+            provider=args.provider, quantizations=args.quantizations,
+        )
     else:
         from orchestration.configs import ExperimentConfig
         from subsymbolic.prompt_builder import ApproxTokenizer
@@ -382,7 +430,7 @@ def main() -> int:
         evaluate_arms(
             args.dataset, args.split, task_ids, tags, args.arms, ask_fn, args.out,
             hours=args.hours, skip=args.skip, use_patch=not args.no_patch,
-            residual_fn=residual_fn, workers=args.workers,
+            residual_fn=residual_fn, cascade=args.cascade, workers=args.workers,
         )
     finally:
         if module is not None:

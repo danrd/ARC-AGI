@@ -248,41 +248,57 @@ Knowledge helpers `np`, `ndimage`, `background`, `pieces_of`) — on the ARC-1
 | ARC-2 `code_controlled` (panel) | 20 | **0** | `0 / 1` (0%) | 17 | 13 | 16 | `54.1%` | 2.90 | 18.2 |
 | ARC-2 `residual_code` (panel) | 20 | **0** | `0 / 1` (0%) | 17 | 13 | 16 | `53.7%` | 2.90 | 21.5 |
 | ARC-2 **`code_controlled` (all 120)** | 120 | **1** | **`1 / 2` (50%)** | 101 | 83 | 98 | `52.8%` | 2.98 | 20.9 |
+| ARC-1 **`code_controlled` (all 400, fp8)** | 400 | **89** | **`75 / 81` (92.6%)** | 367 | 350 | 359 | `71.9%` | 2.77 | 35.6 |
+| ARC-1 **`residual_code` cascade (17 w/ prefix)** | 17 | **2** | **`1 / 1` (100%)** | 14 | 14 | 14 | `68.4%` | 2.94 | 42.1 |
 
 **Key findings:**
-- **Code synthesis doubles non-reasoning LLM solves with 100% ARC-1 calibration:**
+- **Code synthesis doubles non-reasoning LLM solves with 100% ARC-1 panel calibration:**
   `code_controlled` jumps from `5/24` (`20.8%`) to **`10 / 24` (`41.7%`)** on
-  ARC-1 in just `2.58` short non-reasoning calls — matching ~42.5% of heavy
-  10k-token `<think>` runs at ~5× fewer tokens — while **all `9 / 9` (`100%`)**
-  train-verified programs generalise exact to the hidden test input (compared to
-  `0 / 1` for raw-grid self-verification in `controlled_full`).
-- **Live RL→LLM synergy (`residual_code`):** improved clean-prefix extraction
-  raised RL handoff activation from `1/24` to **`7/24`** (`29%`) on ARC-1 with
-  **`7 / 7` (`100%`)** train-verified precision, and uniquely solved
-  **`32e9702f`** (`gray_stroke_row_behind(all)` from Stage-1 RL + 2 LLM code
-  calls → exact test solution, unsolved by all other 5 arms). Cascading
-  `code_controlled -> residual_code` reaches **`11 / 24` (`45.8%`, `10 / 10`
-  verified = 100% precision)**.
+  the ARC-1 panel in just `2.58` short non-reasoning calls — matching ~42.5% of
+  heavy 10k-token `<think>` runs at ~5× fewer tokens — while **all `9 / 9`
+  (`100%`)** train-verified programs generalise exact to the hidden test input.
+- **Full 400-task ARC-1 cascade (`runs/controlled_llm_arc1_full400_openrouter.jsonl`,
+  `--quantizations fp8 --cascade --zero-shot-prior`, 0 API errors):**
+  - `code_controlled -> residual_code` solves **`90 / 400`** unique tasks across
+    all parsed grids (`89` `code_controlled` + `residual_code` RL→LLM wins on
+    **`00576224`** via `tile_3x3 -> yellow_stroke_gap_down(not_touching_edge)`
+    and **`5b6cbef5`** via `fractal_tile`), and **`76 / 82` (`92.7%` precision)**
+    on strictly train-verified programs (`train_check_passed = True`) — nearly
+    **2× more solves and 8× higher precision** than the prior raw-grid LLM
+    (`39 / 336`, `11.6%`) with zero `<think>` tokens.
+  - **4-source ensemble jump (`benchmark_summary.md`, strictly verified-only
+    discipline across all 4 sources):**
+    - `modules`: **`44 / 47`** (`93.6%`, `22` unique)
+    - `program` (RL): **`48 / 55`** (`87.3%`, `22` unique)
+    - `rules`: **`30 / 32`** (`93.8%`, `5` unique)
+    - `llm` (verified code cascade): **`76 / 82`** (`92.7%`, `51` unique)
+    - **Oracle union:** `117 ->` **`139 / 400`** (`92.1%` precision);
+      **`agree` (`cap = ∞`):** `115 / 367` (`31.3%`) → **`138 / 151` (`91.4%`
+      overall precision, `39 / 39 = 100.0%` on multi-source agreements, capturing
+      99.3% of oracle union!)**.
+  - **With unverified parsed fallback (`--include-unverified`, `llm: 90/369`):**
+    oracle union reaches **`148 / 400` (`37.0%`)** and `agree` reaches
+    **`147 / 374` (`36.8%` @1)** — `+32` tasks above the prior `115/400`
+    baseline. We store the strictly verified-only predictions in
+    `source_answers_eval.json` so every source operates under identical
+    deterministic train verification.
 - **Full ARC-2 `code_controlled` (`N = 120`) & provider variance:** across all
   120 ARC-2 evaluation tasks, `code_controlled` achieved `train_check_passed` on
   `2` tasks: **`45a5af55`** (`solved = True`, 3 calls — unique to LLM, unsolved
-  by `modules`/`program`/`rules`) and `7b5033c1` (`solved = False`, 1 FP). When
-  re-running `45a5af55` alone after fixing hypothesis truncation (`[:600] ->
-  [:4000]`) to save its full predicted grid into `source_answers_arc2_eval.json`,
-  OpenRouter routed to a differently quantized backend that failed train-check.
-  To stay strictly honest, `source_answers_arc2_eval.json["llm"]` stores only
-  the reproduced verified prediction (`7b5033c1`, `0/1`) while the full 120-task
-  run log records `45a5af55` (`1/2` verified).
+  by `modules`/`program`/`rules`) and `7b5033c1` (`solved = False`, 1 FP).
+  Re-running `45a5af55` alone (both default and `--quantizations fp8`) did not
+  reproduce the verified pass, so `source_answers_arc2_eval.json["llm"]` stores
+  only `7b5033c1` (`0/1`) while the full 120-task run log records `45a5af55`
+  (`1/2` verified).
 
 ---
 
 ## 8. Next Research Directions
 
-1. **Full 400-task ARC-1 `code_controlled -> residual_code` evaluation:** replace
-   the uncalibrated 11.6%-precision `llm` source (`39/336`) in
-   `source_answers_arc_eval.json` with verified `code_controlled` +
-   `residual_code` (`~100%` train-check precision, ~`45%` recall on panel) to
-   unlock a major jump in the 4-source `agree` ensemble (`115/400 -> 140–170+`).
+1. **Multi-attempt / `pass@2` evaluation & hybrid fallback:** evaluate official
+   ARC Prize 2-attempt (`pass@2`) scoring combining verified `agree` @1
+   (`138/151`, `91.4%` precision) with either a second independent source or
+   highest-`train_check_accuracy` parsed code fallback (`147/374` @1 already).
 2. **Paired-object / multi-step reactive RL (`d35bdbdc` & ARC-2 Stage 2→3):**
    extend `rl/reactive_policy.py` with relational donor/target updates and
    object-frame preservation on `diff-shape` tasks (keeping reference legends
@@ -290,6 +306,8 @@ Knowledge helpers `np`, `ndimage`, `background`, `pieces_of`) — on the ARC-1
 3. **Signature-gated `MacroBank` probing:** gate `_probe_program_macros` on
    shape/colour-delta compatibility and cap probe time at `0.03s` so the
    `1.31–1.40×` speedup comes with zero regressions on tight `2s` budgets.
-4. **Provider-pinned OpenRouter execution:** pin a single deterministic fp16/bf16
-   provider (or local vLLM/Ollama endpoint) in `llm_hosted.py` /
-   `controlled_llm_eval.py` to eliminate quantization drift across retries.
+4. **Broadening `residual_code` RL→LLM handoff:** currently only `17 / 319`
+   (`5.3%`) of code-unsolved ARC-1 tasks triggered `residual_code` under
+   `min_closeness = 0.65, max_steps = 2`; feeding partial Stage-2 reactive
+   traces and lower-closeness shape-crop prefixes can unlock RL→LLM synergy on
+   far more hard ARC-1 and ARC-2 tasks.

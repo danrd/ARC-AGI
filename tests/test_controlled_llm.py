@@ -302,3 +302,21 @@ def test_code_controlled_sandbox_safety_and_revision_loop():
     assert res.train_check_passed and res.invariants_ok and res.calls == 2
     assert res.grid is not None and np.array_equal(res.grid, te_out)
 
+
+def test_controlled_llm_eval_cascade_skips_when_no_residual(tmp_path):
+    from scripts import controlled_llm_eval as ev
+
+    out = tmp_path / "cascade.jsonl"
+    ids, tags = ev.load_task_list("ARC", "evaluation", "data/experiments/controlled_llm_panel.json",
+                                  limit=1, shard=0, shards=1)
+
+    def stub_ask(prompt: str, max_tokens: int) -> str:
+        return "```python\ndef transform(grid):\n    return grid.copy()\n```"
+
+    rows = ev.evaluate_arms(
+        "ARC", "evaluation", ids, tags, ["code_controlled", "residual_code"],
+        stub_ask, str(out), residual_fn=lambda p, t: None, cascade=True,
+    )
+    assert len(rows) == 1 and rows[0]["arm"] == "code_controlled"
+    assert rows[0]["pred"] is not None
+

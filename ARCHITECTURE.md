@@ -78,7 +78,7 @@ nothing.
 | you want | start at |
 | --- | --- |
 | run the whole pipeline on one task | `orchestration/__main__.py`, `orchestration/graph.py`; with the order of trust below, `orchestration/hierarchy.py:solve_with_hierarchy` |
-| who is believed when the sources disagree | `orchestration/hierarchy.py`: symbolic (checked against the training pairs), then RL (`rl/rl_module.py`: `ProgramRLModule` accepted directly when one shared program closes every training pair, `RLModule` PPO checked by a second model) and the model, only if a second model agrees (`subsymbolic/answer_check.py:LlmVerifier`) |
+| who is believed when the sources disagree | `orchestration/hierarchy.py`: symbolic (checked against the training pairs), then RL (`rl/rl_module.py`: `ProgramRLModule` accepted directly when a shared program, LOO-verified reactive object policy, or LOO-verified residual rule closes every training pair; `RLModule` PPO checked by a second model) and the model, only if a second model agrees (`subsymbolic/answer_check.py:LlmVerifier`) |
 | how a grid becomes objects | `symbolic/objects_analysis.py` (`GridObject`, the component retrieval) |
 | the shortest rule for a cell that reproduces every pair | `symbolic/rule_search.py:search` over the features of `symbolic/cell_features.py`; behind one whole-grid transformation, `symbolic/transformed_rules.py` and `symbolic/grid_transforms.py:TRANSFORMS` |
 | a symbolic answer checked before it is believed | `symbolic/symbolic_module.py:checked_solve` (each training pair held out in turn) |
@@ -87,7 +87,9 @@ nothing.
 | the action vocabulary | `data/configs/env_configs.py`, expanded by `rl/utils.py:define_feasible_actions` and `rl/search_hints.py:build_vocabulary` |
 | what an action does to a grid | `rl/arc_world.py:apply_transform`, dispatching into `rl/arc_transformators.py` |
 | the environment an agent or a search sees | `rl/arc_env.py` (`ARCGridWorld`): grid, deltas, object and relation embeddings |
-| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`), copies of one object at another (`rl/copies.py`), and relational marker-recolouring (`RELATIONAL_NAMES`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`, `progressive_beam_search`, `best_first_search`, `two_phase_search`, `simplify_program`), extended to shape-changing tasks by `rl/shape_programs.py` (`search_shape_program`), guided by `rl/program_policy.py` (`ProgramPriorNet` with optional 2D CNN spatial encoder, trained by `scripts/train_program_prior.py`) |
+| one program over all of a task's pairs at once | `rl/program_env.py` (`ProgramEnv`): objects named by what they are (`symbolic/selectors.py`), cells by the object they start from (`rl/strokes.py`); switched on separately, patches of background to fill (`REGION_LEVELS` in `symbolic/selectors.py`), copies of one object at another (`rl/copies.py`), and relational marker-recolouring (`RELATIONAL_NAMES`). Searched by `rl/program_search.py` (`mcts_search`, `beam_search`, `progressive_beam_search`, `best_first_search`, `two_phase_search`, `simplify_program`, `is_general_program`), extended to shape-changing tasks by `rl/shape_programs.py` (`search_shape_program`), guided by zero-training `rl/zero_shot_prior.py` (`task_diff_prior` + `symbolic/object_transitions.py`) by default (or optional `rl/program_policy.py` `ProgramPriorNet`). Extended to variable-length closed-loop reactive object policies and iterative residual rules by `rl/reactive_policy.py` (`solve_reactive_policy`, `solve_residual_rules`) |
+| controlled non-reasoning LLM protocol | `orchestration/controlled_llm.py` (`PATCH` sparse output, invariant-checked repair loop, safe `ResidualPrefix` handoff), evaluated by `scripts/controlled_llm_eval.py` |
+| experiment log & ablation findings | `data/experiments/benchmark_summary.md` (multi-source tables) and `data/experiments/research_notes.md` (design rationale, zero-training vs CNN / BC / PPO / MDL ablations, and open directions) |
 | the search over object actions | `rl/mcts.py` (`SearchPolicy` says how an iteration is spent); `rl/search_hints.py` runs it per task (base action types first, then the agent rosters) |
 | the search over strokes, for coordinate-addressed tasks | `rl/coordinate_search.py` |
 | what a verified search finding says to an LLM | `rl/search_hints.py:hints_for`, joined to a prompt by `orchestration/context.py:with_search_hints` through the build context, and shown by the `search_hints` block (`subsymbolic/arc_resolvers.py`) |
@@ -115,28 +117,39 @@ nothing.
 
 **`symbolic`** turns a task into statements about it. `objects_analysis`
 finds objects and their properties, `summaries` and `patterns` compare
-input against output across examples, `findings` is the typed result -
+input against output across examples, `object_transitions` provides a fast
+`Piece`-level transition summary (`moved`, `turned`, `copied`, `recolored`,
+`contextual_recolor`, compass directions, segmentation level scores) shared
+directly with zero-training RL search, `macro_bank` stores gradient-free
+verified compositions, `findings` is the typed result -
 the contract everything downstream reads - and `symbolic_module` wraps the
 solvers that answer some tasks outright. Beside the analysis, and
 independent of it, is the rule search: `cell_features` describes each cell,
 `rule_search` looks for the shortest rule over those features that every
 pair obeys, and `transformed_rules` does so behind one of the whole-grid
-transformations of `grid_transforms`. It is the only layer that claims
+transformations of `grid_transforms` (with strict Leave-One-Out verification
+via `checked_candidates`). It is the only layer that claims
 to *understand* a task, and the only one whose output a human can check by
 reading it.
 
-**`rl`** is the grid as a state machine. `arc_task` carries a task,
-`arc_world` applies one transform to one or two objects (or, under
-coordinate addressing, to two cells), `arc_transformators` holds the
-transforms themselves, `arc_env` wraps it as a Gymnasium env, and `mcts`
-searches it. Two things sit between the search and the learner:
-`search_hints` runs the search for a task - the base action types first,
-then the agent rosters - and keeps what reproduces every training pair,
-and `rl_job` uses what it found to narrow the action vocabulary before
-PPO starts. `features` and `policy` are the learned side (objects,
-relations and the two deltas in; pointer heads over objects, or over rows
-and columns, out); `training`, `callbacks` and `evaluation` are the loop
-around it.
+**`rl`** is the grid as a state machine. It carries two complementary backends
+selected by `rl_backend`:
+- **Zero-training iterative program & reactive-policy synthesis (`ProgramRLModule`,
+  `rl_backend="program"`):** `program_env` steps all training pairs
+  simultaneously under one symbolic action; `shape_programs` wraps it with
+  Core Knowledge pre/post-transforms; `zero_shot_prior` guides search from
+  task diffs and `symbolic/object_transitions` without dataset-level training;
+  and `reactive_policy` adds two iterative fallbacks — (1) narrowed per-pair
+  variable-length search distilled into a slot-invariant MDL closed-loop
+  object policy (`while`-loop + automatic `STOP`, LOO-verified), and (2) clean
+  partial prefix → `symbolic/rule_search` on the residual (LOO-verified).
+- **Per-task PPO (`RLModule`, `rl_backend="ppo"`):** `arc_task` carries a task,
+  `arc_world` applies one transform to one or two objects (or, under
+  coordinate addressing, to two cells), `arc_transformators` holds the
+  transforms themselves, `arc_env` wraps it as a Gymnasium env, and `mcts`
+  searches it. `search_hints` and `rl_job` narrow the action vocabulary per
+  task before PPO starts; `features` and `policy` hold the learned neural
+  representations (`training`, `callbacks`, `evaluation`).
 
 **`subsymbolic`** is everything about talking to a language model.
 `prompt_builder` composes blocks under a token budget, `arc_resolvers`

@@ -277,19 +277,19 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (24)"]
-  rl["rl (27)"]
+  rl["rl (28)"]
   scripts["scripts (33)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (19)"]
-  tests["tests (115)"]
+  tests["tests (116)"]
   utils["utils (3)"]
-  tests -->|144| rl
+  tests -->|147| rl
   tests -->|51| symbolic
   tests -->|48| subsymbolic
   tests -->|46| orchestration
   orchestration -->|33| subsymbolic
   scripts -->|33| rl
-  rl -->|25| symbolic
+  rl -->|30| symbolic
   tests -->|24| data
   tests -->|16| scripts
   scripts -->|15| data
@@ -359,11 +359,12 @@ graph TD
 | `rl.optimization` | 2 |
 | `rl.plotting` | 4 |
 | `rl.policy` | 5 |
-| `rl.program_env` | 16 |
+| `rl.program_env` | 18 |
 | `rl.program_policy` | 7 |
 | `rl.program_search` | 16 |
+| `rl.reactive_policy` | 2 |
 | `rl.rl_job` | 7 |
-| `rl.rl_module` | 7 |
+| `rl.rl_module` | 8 |
 | `rl.search_hints` | 20 |
 | `rl.shape_programs` | 8 |
 | `rl.strokes` | 5 |
@@ -418,19 +419,19 @@ graph TD
 | `subsymbolic.subsymbolic_module` | 8 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
-| `symbolic.cell_features` | 6 |
+| `symbolic.cell_features` | 7 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
-| `symbolic.grid_transforms` | 3 |
+| `symbolic.grid_transforms` | 4 |
 | `symbolic.invariants` | 6 |
 | `symbolic.macro_bank` | 3 |
-| `symbolic.object_transitions` | 2 |
+| `symbolic.object_transitions` | 3 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |
 | `symbolic.rule_diagnosis` | 0 |
 | `symbolic.rule_search` | 1 |
 | `symbolic.rule_solver` | 2 |
-| `symbolic.selectors` | 11 |
+| `symbolic.selectors` | 12 |
 | `symbolic.summaries` | 12 |
 | `symbolic.symbolic_module` | 11 |
 | `symbolic.transformed_rules` | 0 |
@@ -444,7 +445,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (25):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (30):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

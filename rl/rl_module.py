@@ -100,17 +100,24 @@ DEFAULT_PROGRAM_PRIOR = Path(__file__).resolve().parent.parent / "data" / "exper
 
 
 class ProgramRLModule:
-    """Program-synthesis RL solver using `ProgramEnv` + shape pre/post-transforms
-    + `ProgramPriorNet` (`rl.shape_programs.search_shape_program`).
+    """Zero-training iterative program & reactive-policy RL solver.
 
-    Unlike per-task PPO (`RLModule`), a solution here is one shared symbolic/RL
-    program that reproduces every training pair simultaneously (~96.7% @1
-    precision on ARC-1 evaluation), so it sets `rl_verified=True` when solved.
+    Runs three complementary zero-training stages over the shared Core Knowledge kernel:
+    1. Fixed-length program synthesis (`rl.shape_programs.search_shape_program`)
+       guided by `rl.zero_shot_prior.task_diff_prior` (+ `symbolic.object_transitions`)
+       and gated by `rl.program_search.is_general_program`.
+    2. Narrowed per-pair variable-length search -> slot-invariant MDL reactive
+       object policy (`rl.reactive_policy.solve_reactive_policy`, LOO-gated) for
+       tasks needing `while`-loops or pair-specific branching.
+    3. Iterative residual rule search (`rl.reactive_policy.solve_residual_rules`,
+       LOO-gated) when Stage 1 reaches a promising partial prefix (`closeness >= 0.25`).
     """
 
     def __init__(self, seconds: float = 15.0, max_steps: int = 4, search_kind: str = "two_phase",
-                 prior_path: Optional[Path] = DEFAULT_PROGRAM_PRIOR, seed: int = 0,
-                 temperature: float = 1.2, floor: float = 0.05):
+                 prior_path: Optional[Path] = None, seed: int = 0,
+                 temperature: float = 1.2, floor: float = 0.05,
+                 enable_reactive: bool = True, enable_residual_rules: bool = True,
+                 reactive_min_loo: float = 0.75, residual_min_loo: float = 0.75):
         self.seconds = seconds
         self.max_steps = max_steps
         self.search_kind = search_kind
@@ -118,6 +125,10 @@ class ProgramRLModule:
         self.seed = seed
         self.temperature = temperature
         self.floor = floor
+        self.enable_reactive = enable_reactive
+        self.enable_residual_rules = enable_residual_rules
+        self.reactive_min_loo = reactive_min_loo
+        self.residual_min_loo = residual_min_loo
         self._prior = None
 
     def _load_prior(self):
@@ -156,11 +167,102 @@ class ProgramRLModule:
                 found.env, found.found.path,
                 transform=found.transform, post_transform=found.post_transform,
             )
+
+        if grid is not None and general_ok:
+            return {
+                "solution": grid,
+                "rl_verified": True,
+                "module_results": {
+                    "source": "program",
+                    "stage": "program",
+                    "solved": True,
+                    "general_ok": True,
+                    "mdl": found.mdl,
+                    "generalization": gen_stats,
+                    "transform": found.transform,
+                    "post_transform": found.post_transform,
+                    "program": found.program,
+                    "n_answers": len(guesses),
+                    "steps": found.steps,
+                    "seconds": round(found.seconds, 3),
+                    "closeness": round(found.closeness, 4),
+                },
+            }
+
+        # Stage 2: Narrowed per-pair variable-length search -> MDL reactive object policy
+        if self.enable_reactive and all(i.shape == o.shape for i, o in pairs):
+            from rl.reactive_policy import solve_reactive_policy
+
+            react = solve_reactive_policy(
+                pairs, test_inp,
+                seconds=min(2.5, max(0.8, self.seconds * 0.25)),
+                min_loo_rate=self.reactive_min_loo,
+            )
+            if react.verified and react.test_grid is not None:
+                return {
+                    "solution": react.test_grid,
+                    "rl_verified": True,
+                    "module_results": {
+                        "source": "program",
+                        "stage": "reactive_policy",
+                        "solved": True,
+                        "general_ok": True,
+                        "mdl": react.mdl,
+                        "loo_rate": react.loo_rate,
+                        "pair_lengths": react.pair_lengths,
+                        "level": react.level,
+                        "program": react.program,
+                        "n_answers": 1,
+                        "steps": react.test_steps,
+                        "seconds": round(found.seconds + react.seconds, 3),
+                        "closeness": 1.0,
+                    },
+                }
+
+        # Stage 3: Iterative residual rule search on promising partial prefixes
+        # (only when Stage 1 did NOT already close train — never bypass is_general_program)
+        if (
+            self.enable_residual_rules
+            and not found.solved
+            and found.found is not None
+            and found.found.path
+            and found.closeness >= 0.25
+        ):
+            from rl.reactive_policy import solve_residual_rules
+
+            resid = solve_residual_rules(
+                pairs, test_inp,
+                transform=found.transform or "identity",
+                actions=found.found.path,
+                seconds=min(2.5, max(0.8, self.seconds * 0.25)),
+                min_loo_rate=self.residual_min_loo,
+            )
+            if resid.verified and resid.test_grid is not None:
+                return {
+                    "solution": resid.test_grid,
+                    "rl_verified": True,
+                    "module_results": {
+                        "source": "program",
+                        "stage": "residual_rules",
+                        "solved": True,
+                        "general_ok": True,
+                        "mdl": resid.cost,
+                        "loo_rate": resid.loo_rate,
+                        "transform": resid.transform,
+                        "program": [*resid.prefix, resid.rule_desc],
+                        "n_answers": 2 if resid.test_grid_2 is not None else 1,
+                        "steps": found.steps,
+                        "seconds": round(found.seconds + resid.seconds, 3),
+                        "closeness": 1.0,
+                    },
+                }
+
         return {
             "solution": grid,
-            "rl_verified": grid is not None and general_ok,
+            "rl_verified": False,
             "module_results": {
                 "source": "program",
+                "stage": "program",
                 "solved": found.solved,
                 "general_ok": general_ok,
                 "mdl": found.mdl,

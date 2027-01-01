@@ -387,16 +387,16 @@ def default_rl_start_fn(task: Any) -> RLJobHandle:
 def _program_rl_worker(task: Any, seconds: float = 15.0, search_kind: str = "two_phase",
                        prior_path: Optional[str] = None, seed: int = 0) -> Dict[str, Any]:
     """Child-process entrypoint for `ProgramRLModule` (picklable top-level)."""
-    from rl.rl_module import DEFAULT_PROGRAM_PRIOR, ProgramRLModule
+    from rl.rl_module import ProgramRLModule
 
-    path = DEFAULT_PROGRAM_PRIOR if prior_path is None else prior_path
-    return ProgramRLModule(seconds=seconds, search_kind=search_kind, prior_path=path, seed=seed).solve(task)
+    return ProgramRLModule(seconds=seconds, search_kind=search_kind, prior_path=prior_path, seed=seed).solve(task)
 
 
 def program_rl_start_fn(task: Any, seconds: float = 15.0, search_kind: str = "two_phase",
                         prior_path: Optional[str] = None, seed: int = 0) -> RLJobHandle:
-    """Starts `ProgramRLModule` (`search_shape_program` + `ProgramPriorNet`) in a
-    background subprocess, returning the same `RLJobHandle` interface as `default_rl_start_fn`."""
+    """Starts `ProgramRLModule` (zero-training `task_diff_prior` + iterative
+    reactive policy & residual rules) in a background subprocess, returning the
+    same `RLJobHandle` interface as `default_rl_start_fn`."""
     from functools import partial
 
     return RLJobHandle(task, partial(_program_rl_worker, seconds=seconds, search_kind=search_kind,

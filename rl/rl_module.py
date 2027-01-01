@@ -195,7 +195,7 @@ class ProgramRLModule:
 
             react = solve_reactive_policy(
                 pairs, test_inp,
-                seconds=min(2.5, max(0.8, self.seconds * 0.25)),
+                seconds=min(3.5, max(1.0, self.seconds * 0.25)),
                 min_loo_rate=self.reactive_min_loo,
             )
             if react.verified and react.test_grid is not None:

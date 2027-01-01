@@ -62,6 +62,52 @@ def _norm_mask(piece: Piece) -> bytes:
     return (r1 - r0).to_bytes(2, "little") + (c1 - c0).to_bytes(2, "little") + m.tobytes()
 
 
+def _is_divider(piece: Piece, shape: Tuple[int, int]) -> bool:
+    """True for grid-spanning divider bars or corner frames (touching >= 2 grid edges
+    and thin/hollow), which separate panels rather than serving as legend samples."""
+    h, w = shape
+    edges = int(piece.min_i == 0) + int(piece.max_i == h - 1) + int(piece.min_j == 0) + int(piece.max_j == w - 1)
+    if edges < 2:
+        return False
+    bh = piece.max_i - piece.min_i + 1
+    bw = piece.max_j - piece.min_j + 1
+    return bh == 1 or bw == 1 or len(piece.coords) * 2 < bh * bw
+
+
+def _unique_partner_colour(
+    candidates: Sequence[Tuple[int, bool]],
+) -> Optional[int]:
+    """Given `(colour, is_divider)` pairs for matching reference objects,
+    ignore grid-spanning dividers and return the target colour iff unique."""
+    non_div = {c for c, div in candidates if not div}
+    if len(non_div) == 1:
+        return next(iter(non_div))
+    return None
+
+
+def _enclosed_colour_map(grid: np.ndarray, pieces: Sequence[Piece]) -> Dict[int, int]:
+    """Map `encloser_colour -> unique_enclosed_colour` across container objects
+    that strictly surround another object of a different colour."""
+    by_outer: Dict[int, set] = {}
+    for j, outer in enumerate(pieces):
+        if not outer.coords:
+            continue
+        ocol = _dominant_colour(grid, outer.coords)
+        o_area = len(outer.coords)
+        inner_cols = set()
+        for k, inner in enumerate(pieces):
+            if k == j or not inner.coords or len(inner.coords) >= o_area:
+                continue
+            if (outer.min_i <= inner.min_i and inner.max_i <= outer.max_i
+                    and outer.min_j <= inner.min_j and inner.max_j <= outer.max_j):
+                icol = _dominant_colour(grid, inner.coords)
+                if icol != ocol:
+                    inner_cols.add(icol)
+        if len(inner_cols) == 1:
+            by_outer.setdefault(ocol, set()).add(next(iter(inner_cols)))
+    return {ocol: next(iter(icols)) for ocol, icols in by_outer.items() if len(icols) == 1}
+
+
 def apply_obj_action(
     grid: np.ndarray,
     piece: Piece,
@@ -112,15 +158,66 @@ def apply_obj_action(
                 return None
             my_mask = _norm_mask(piece)
             my_col = _dominant_colour(grid, coords)
-            partner_col = None
+            cands = []
             for j, other in enumerate(pieces):
                 if j == piece_idx or not other.coords:
                     continue
                 if _norm_mask(other) == my_mask:
                     oc = _dominant_colour(grid, other.coords)
                     if oc != my_col:
-                        partner_col = oc
-                        break
+                        cands.append((oc, _is_divider(other, grid.shape)))
+            partner_col = _unique_partner_colour(cands)
+            if partner_col is None or np.all(grid[rs, cs] == partner_col):
+                return None
+            out = grid.copy()
+            out[rs, cs] = partner_col
+            return out
+
+        if action_name == "recolor_by_holes_match":
+            if not pieces or len(pieces) < 2:
+                return None
+            my_holes = _exact_hole_count(piece)
+            my_col = _dominant_colour(grid, coords)
+            cands = []
+            for j, other in enumerate(pieces):
+                if j == piece_idx or not other.coords:
+                    continue
+                oc = _dominant_colour(grid, other.coords)
+                if oc != my_col and _exact_hole_count(other) == my_holes:
+                    cands.append((oc, _is_divider(other, grid.shape)))
+            partner_col = _unique_partner_colour(cands)
+            if partner_col is None or np.all(grid[rs, cs] == partner_col):
+                return None
+            out = grid.copy()
+            out[rs, cs] = partner_col
+            return out
+
+        if action_name == "recolor_by_area_match":
+            if not pieces or len(pieces) < 2:
+                return None
+            my_area = len(coords)
+            my_col = _dominant_colour(grid, coords)
+            cands = []
+            for j, other in enumerate(pieces):
+                if j == piece_idx or not other.coords:
+                    continue
+                if len(other.coords) == my_area:
+                    oc = _dominant_colour(grid, other.coords)
+                    if oc != my_col:
+                        cands.append((oc, _is_divider(other, grid.shape)))
+            partner_col = _unique_partner_colour(cands)
+            if partner_col is None or np.all(grid[rs, cs] == partner_col):
+                return None
+            out = grid.copy()
+            out[rs, cs] = partner_col
+            return out
+
+        if action_name == "recolor_by_enclosed_match":
+            if not pieces or len(pieces) < 2:
+                return None
+            my_col = _dominant_colour(grid, coords)
+            lookup = _enclosed_colour_map(grid, pieces)
+            partner_col = lookup.get(my_col)
             if partner_col is None or np.all(grid[rs, cs] == partner_col):
                 return None
             out = grid.copy()
@@ -286,7 +383,13 @@ def narrow_reactive_primitives(
         for c in sorted(added_cols):
             actions.append(f"recolor_{c}")
         if trans.contextual_recolor > 0.02 or len(added_cols) >= 2:
-            actions.extend(["recolor_by_shape_match", "recolor_by_nearest"])
+            actions.extend([
+                "recolor_by_shape_match",
+                "recolor_by_holes_match",
+                "recolor_by_area_match",
+                "recolor_by_enclosed_match",
+                "recolor_by_nearest",
+            ])
     elif added_cols and len(added_cols) <= 4:
         for c in sorted(added_cols):
             actions.append(f"recolor_{c}")
@@ -499,6 +602,20 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
         arr = np.asarray(p.coords, dtype=np.intp)
         owner[arr[:, 0], arr[:, 1]] = idx
 
+    # Precompute relational colour-lookup context across all pieces
+    edge_flags = [_is_divider(p, (h, w)) for p in pieces]
+    enclosed_lookup = _enclosed_colour_map(grid, pieces)
+    inside_cols = set()
+    for i_idx in range(n):
+        ir0, ir1, ic0, ic1 = bboxes[i_idx]
+        for j_idx in range(n):
+            if j_idx == i_idx or areas[j_idx] <= areas[i_idx]:
+                continue
+            jr0, jr1, jc0, jc1 = bboxes[j_idx]
+            if jr0 <= ir0 and ir1 <= jr1 and jc0 <= ic0 and ic1 <= jc1:
+                inside_cols.add(dom_cols[i_idx])
+                break
+
     # Identify unique smallest object (general legend/key context when n >= 2)
     smallest_idxs = [idx for idx, a in enumerate(areas) if a == min_area]
     key_idx = smallest_idxs[0] if (n >= 2 and len(smallest_idxs) == 1) else -1
@@ -532,6 +649,10 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
         has_N = has_S = has_E = has_W = False
         aligned_same = aligned_diff = False
         inside_other = encloses_other = False
+        enclosed_cnt = 0
+        shape_cands: List[Tuple[int, bool]] = []
+        holes_cands: List[Tuple[int, bool]] = []
+        area_cands: List[Tuple[int, bool]] = []
         nearest_col = -1
         d_near = 1e9
         for j in range(n):
@@ -564,6 +685,15 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
                 inside_other = True
             if r0 <= jr0 and jr1 <= r1 and c0 <= jc0 and jc1 <= c1 and area >= areas[j]:
                 encloses_other = True
+                if area > areas[j]:
+                    enclosed_cnt += 1
+            if dom_cols[j] != col:
+                if masks[j] == masks[i]:
+                    shape_cands.append((dom_cols[j], edge_flags[j]))
+                if holes[j] == hc:
+                    holes_cands.append((dom_cols[j], edge_flags[j]))
+                if areas[j] == area:
+                    area_cands.append((dom_cols[j], edge_flags[j]))
 
         preds: Dict[str, bool] = {
             # Colour relativity
@@ -617,8 +747,15 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
             "aligned_same": aligned_same,
             "aligned_diff": aligned_diff,
             "has_shape_twin": shape_counts[masks[i]] > 1,
+            "has_shape_twin_diff_col": _unique_partner_colour(shape_cands) is not None,
+            "has_holes_twin_diff_col": _unique_partner_colour(holes_cands) is not None,
+            "has_area_twin_diff_col": _unique_partner_colour(area_cands) is not None,
+            "has_enclosed_match": col in enclosed_lookup,
+            "is_col_inside_other": col in inside_cols,
             "inside_other": inside_other,
             "encloses_other": encloses_other,
+            "enclosed_cnt_eq_1": enclosed_cnt == 1,
+            "enclosed_cnt_ge_2": enclosed_cnt >= 2,
         }
 
         # General legend/key object context (unique smallest other object on grid)
@@ -652,10 +789,24 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
     return out
 
 
+_POSITIONAL_EXTREMA = frozenset({
+    "is_topmost", "is_bottommost", "is_leftmost", "is_rightmost",
+    "touch_N", "touch_S", "touch_E", "touch_W",
+})
+_RELATIONAL_MATCH_PREDS = frozenset({
+    "has_shape_twin_diff_col", "has_holes_twin_diff_col",
+    "has_area_twin_diff_col", "has_enclosed_match", "is_col_inside_other",
+})
+
+
 def _lit_cost(lit: Tuple[str, bool]) -> float:
     name, val = lit
     base = 1.0 if val else 1.05
-    if name.startswith(("col==", "touch_col==", "near_col==")):
+    if name in _RELATIONAL_MATCH_PREDS:
+        base -= 0.15
+    elif name in _POSITIONAL_EXTREMA:
+        base += 0.25
+    elif name.startswith(("col==", "touch_col==", "near_col==")):
         base += 0.15
     return base
 
@@ -746,12 +897,12 @@ def induce_predicate_for_action(
             l2, _, nm2, c2 = pos_all[j]
             if (nm1 & nm2) == 0:
                 found.append((c1 + c2, ((l1, l2),)))
-                if len(found) >= 6:
+                if len(found) >= 24:
                     break
-        if len(found) >= 6:
+        if len(found) >= 24:
             break
     if found:
-        return [cl for _, cl in sorted(found, key=lambda x: x[0])[:3]]
+        return [cl for _, cl in sorted(found, key=lambda x: x[0])[:4]]
 
     # 3. 3-literal conjunctions
     for i in range(min(len(pos_all), 35)):
@@ -859,6 +1010,11 @@ def induce_reactive_program(
 
     pos_by_a: Dict[int, List[Dict[str, bool]]] = {a: [] for a in used_action_idxs}
     neg_by_a: Dict[int, List[Dict[str, bool]]] = {a: [] for a in used_action_idxs}
+    # For fallback/destructive `erase`, also track negatives strictly outside objects
+    # handled by higher-priority non-destructive actions (decision-list cascade).
+    cascade_neg_erase: List[Dict[str, bool]] = []
+    erase_idx = next((a for a in used_action_idxs if actions[a] == "erase"), None)
+    non_erase_idxs = [a for a in used_action_idxs if a != erase_idx]
 
     for inp, target, tr in trajs:
         bg = background_of(inp)
@@ -870,6 +1026,14 @@ def induce_reactive_program(
             pos_by_a[rec.action_idx].append(preds_list[rec.piece_idx])
 
             cur_diff = int((rec.grid != target).sum())
+            handled_by_other = set()
+            if erase_idx is not None and non_erase_idxs:
+                for j, piece in enumerate(pieces):
+                    for oa in non_erase_idxs:
+                        nxt_o = apply_obj_action(rec.grid, piece, actions[oa], bg, pieces=pieces, piece_idx=j)
+                        if nxt_o is not None and int((nxt_o != target).sum()) < cur_diff:
+                            handled_by_other.add(j)
+                            break
             for a_idx in used_action_idxs:
                 a_name = actions[a_idx]
                 for j, piece in enumerate(pieces):
@@ -884,6 +1048,8 @@ def induce_reactive_program(
                     # nxt_diff == cur_diff) is a sound negative example.
                     if nxt_diff > cur_diff or (j == rec.piece_idx and nxt_diff >= cur_diff):
                         neg_by_a[a_idx].append(preds_list[j])
+                        if a_idx == erase_idx and j not in handled_by_other:
+                            cascade_neg_erase.append(preds_list[j])
 
         # Terminal STOP negatives: at `target`, no rule may validly fire
         t_pieces = pieces_of(target, bg, level)
@@ -894,21 +1060,34 @@ def induce_reactive_program(
                 for j, piece in enumerate(t_pieces):
                     if apply_obj_action(target, piece, a_name, bg, pieces=t_pieces, piece_idx=j) is not None:
                         neg_by_a[a_idx].append(t_preds[j])
+                        if a_idx == erase_idx:
+                            cascade_neg_erase.append(t_preds[j])
 
     cands_per_a: List[List[ReactiveRule]] = []
     for a_idx in used_action_idxs:
         a_name = actions[a_idx]
-        clauses_list = induce_predicate_for_action(pos_by_a[a_idx], neg_by_a[a_idx])
+        clauses_list = list(induce_predicate_for_action(pos_by_a[a_idx], neg_by_a[a_idx]))
+        if a_idx == erase_idx and non_erase_idxs:
+            for cl in induce_predicate_for_action(pos_by_a[a_idx], cascade_neg_erase):
+                if cl not in clauses_list:
+                    clauses_list.append(cl)
         if not clauses_list:
             return None
-        cands_per_a.append([ReactiveRule(a_name, cl) for cl in clauses_list])
+        rules_for_a = sorted([ReactiveRule(a_name, cl) for cl in clauses_list], key=lambda r: r.cost)[:3]
+        cands_per_a.append(rules_for_a)
 
-    combos = sorted(itertools.product(*cands_per_a), key=lambda rs: sum(r.cost for r in rs))[:24]
+    def _joint_cost(rs: Sequence[ReactiveRule]) -> float:
+        # Joint MDL: penalise introducing extra distinct predicate symbols across rules
+        # (reusing an already-active predicate like `col==5` is simpler than inventing a new one).
+        distinct_preds = {name for r in rs for cl in r.clauses for name, _ in cl}
+        return sum(r.cost for r in rs) + 0.35 * len(distinct_preds)
+
+    combos = sorted(itertools.product(*cands_per_a), key=_joint_cost)[:64]
     best_prog: Optional[List[ReactiveRule]] = None
     best_cost = 1e9
 
     for combo in combos:
-        cost = sum(r.cost for r in combo)
+        cost = _joint_cost(combo)
         if cost >= best_cost:
             continue
         perms = list(itertools.permutations(combo)) if len(combo) <= 3 else [combo, tuple(reversed(combo))]
@@ -971,68 +1150,87 @@ def solve_reactive_policy(
     deadline = t0 + seconds
     best_unverified: Optional[ReactiveFound] = None
 
-    for level in levels:
-        if time.time() >= deadline:
-            break
-        per_pair_budget = min(0.45, max(0.08, (deadline - time.time()) / max(len(train_pairs) + 1, 2)))
-        trajs: List[Tuple[np.ndarray, np.ndarray, List[StepRecord]]] = []
-        for inp, out in train_pairs:
+    # Build action orderings:
+    # - Pass 0 (direct): keep direct `recolor_<c>` lean & fast without heavy
+    #   relational scans on every A* expansion (preserves speed on large grids).
+    # - Pass 1 (relational): replace direct `recolor_<c>` with colour-free
+    #   relational lookups (`shape`/`holes`/`area`/`enclosed`) for variable-legend tasks.
+    rel_matches = [a for a in actions if a in (
+        "recolor_by_shape_match", "recolor_by_holes_match",
+        "recolor_by_area_match", "recolor_by_enclosed_match",
+    )]
+    heavy_rel = {"recolor_by_holes_match", "recolor_by_area_match", "recolor_by_enclosed_match"}
+    direct_pass = [a for a in actions if a not in heavy_rel]
+    action_passes: List[List[str]] = [direct_pass or list(actions)]
+    if rel_matches:
+        non_direct = [a for a in actions if not (a.startswith("recolor_") and a[8:].isdigit())]
+        rel_first = list(dict.fromkeys([*rel_matches, *non_direct]))
+        if rel_first != action_passes[0]:
+            action_passes.append(rel_first)
+
+    for pass_actions in action_passes:
+        for level in levels:
             if time.time() >= deadline:
                 break
-            tr = search_pair_trajectory(
-                inp, out, level, actions,
-                max_steps=max_pair_steps, max_expansions=600, timeout_s=per_pair_budget,
-            )
-            if tr is None:
-                break
-            trajs.append((inp, out, tr))
-        if len(trajs) != len(train_pairs):
-            continue
-
-        lengths = [len(t[2]) for t in trajs]
-        max_roll = max(max(lengths) + 6, 16)
-        prog = induce_reactive_program(trajs, level, actions, max_steps=max_roll)
-        if prog is None:
-            continue
-
-        # Strict Leave-One-Out verification on train pairs (never touches test output)
-        loo_hits = 0
-        n = len(trajs)
-        if n >= 2:
-            for k in range(n):
-                if time.time() >= deadline + 0.5:
+            per_pair_budget = min(0.65, max(0.08, (deadline - time.time()) / max(len(train_pairs) + 1, 2)))
+            trajs: List[Tuple[np.ndarray, np.ndarray, List[StepRecord]]] = []
+            for inp, out in train_pairs:
+                if time.time() >= deadline:
                     break
-                sub_trajs = trajs[:k] + trajs[k + 1:]
-                sub_prog = induce_reactive_program(sub_trajs, level, actions, max_steps=max_roll)
-                if sub_prog is None:
-                    continue
-                held_inp, held_out, _ = trajs[k]
-                pred_h, _ = run_reactive_rules(sub_prog, held_inp, level, max_steps=max_roll)
-                if pred_h.shape == held_out.shape and np.array_equal(pred_h, held_out):
-                    loo_hits += 1
-        loo_rate = (loo_hits / n) if n >= 2 else 0.0
-        verified = (n >= 2) and (loo_rate >= min_loo_rate - 1e-9)
+                tr = search_pair_trajectory(
+                    inp, out, level, pass_actions,
+                    max_steps=max_pair_steps, max_expansions=600, timeout_s=per_pair_budget,
+                )
+                if tr is None:
+                    break
+                trajs.append((inp, out, tr))
+            if len(trajs) != len(train_pairs):
+                continue
 
-        test_grid, test_steps = run_reactive_rules(prog, np.asarray(test_input), level, max_steps=max_roll)
-        res = ReactiveFound(
-            solved=True,
-            verified=verified,
-            level=level,
-            rules=prog,
-            test_grid=test_grid,
-            test_steps=test_steps,
-            mdl=round(sum(r.cost for r in prog), 3),
-            loo_hits=loo_hits,
-            loo_total=n,
-            loo_rate=round(loo_rate, 4),
-            pair_lengths=lengths,
-            narrowed_actions=list(actions),
-            seconds=time.time() - t0,
-        )
-        if verified:
-            return res
-        if best_unverified is None or res.loo_rate > best_unverified.loo_rate:
-            best_unverified = res
+            lengths = [len(t[2]) for t in trajs]
+            max_roll = max(max(lengths) + 6, 16)
+            prog = induce_reactive_program(trajs, level, pass_actions, max_steps=max_roll)
+            if prog is None:
+                continue
+
+            # Strict Leave-One-Out verification on train pairs (never touches test output)
+            loo_hits = 0
+            n = len(trajs)
+            if n >= 2:
+                for k in range(n):
+                    if time.time() >= deadline + 0.5:
+                        break
+                    sub_trajs = trajs[:k] + trajs[k + 1:]
+                    sub_prog = induce_reactive_program(sub_trajs, level, pass_actions, max_steps=max_roll)
+                    if sub_prog is None:
+                        continue
+                    held_inp, held_out, _ = trajs[k]
+                    pred_h, _ = run_reactive_rules(sub_prog, held_inp, level, max_steps=max_roll)
+                    if pred_h.shape == held_out.shape and np.array_equal(pred_h, held_out):
+                        loo_hits += 1
+            loo_rate = (loo_hits / n) if n >= 2 else 0.0
+            verified = (n >= 2) and (loo_rate >= min_loo_rate - 1e-9)
+
+            test_grid, test_steps = run_reactive_rules(prog, np.asarray(test_input), level, max_steps=max_roll)
+            res = ReactiveFound(
+                solved=True,
+                verified=verified,
+                level=level,
+                rules=prog,
+                test_grid=test_grid,
+                test_steps=test_steps,
+                mdl=round(sum(r.cost for r in prog), 3),
+                loo_hits=loo_hits,
+                loo_total=n,
+                loo_rate=round(loo_rate, 4),
+                pair_lengths=lengths,
+                narrowed_actions=list(pass_actions),
+                seconds=time.time() - t0,
+            )
+            if verified:
+                return res
+            if best_unverified is None or res.loo_rate > best_unverified.loo_rate:
+                best_unverified = res
 
     if best_unverified is not None:
         best_unverified.seconds = time.time() - t0

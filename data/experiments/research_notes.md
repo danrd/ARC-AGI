@@ -150,17 +150,110 @@ pairs with LOO verification (rejecting `rules[0].change == ()` and skipped when
 
 ---
 
-## 5. Open Directions (Within the Same Zero-Training Principles)
+## 5. Ablation 4 — Relational Match Actions, Joint MDL & Cascade `erase`
 
-1. **Live Kaggle A/B for `orchestration/controlled_llm.py` + `ResidualPrefix`:**
-   evaluate whether feeding clean RL/symbolic prefixes (`close = 0.75–0.95`)
-   into the non-reasoning `PATCH` protocol turns near-misses on ARC-2 into exact
-   solves.
-2. **Online / curriculum `MacroBank` benchmark:** run randomized task orderings
-   starting from an empty `MacroBank` (zero cross-split leakage) to measure
-   gradient-free experience acceleration (`+solved`, `-cpu_time`).
-3. **Richer pairwise/object-template predicates for Stage 2→3 reactive rules:**
-   ARC-2 tasks like `d35bdbdc` (`lens=[6,8,8]`) and `e3721c99` (`lens=[9,8]`)
-   are already solved per-pair in Stage 2, meaning their gap is purely in
-   Stage-3 relational predicates (e.g., matching a colour/shape template panel or
-   counting enclosed objects).
+Diagnosing Stage-2 ARC-2 misses (`e3721c99`, `d35bdbdc`) revealed three general
+Core Knowledge gaps in `rl/reactive_policy.py`:
+
+1. **Property-match lookups (`recolor_by_holes_match`, `recolor_by_area_match`,
+   `recolor_by_enclosed_match`):** colour-free generalizations of
+   `recolor_by_shape_match` with grid-spanning divider filtering (`_is_divider`:
+   thin/hollow objects touching ≥ 2 grid edges are panel dividers, not legend
+   samples) plus corresponding predicates (`has_*_twin_diff_col`,
+   `has_enclosed_match`, `is_col_inside_other`, `enclosed_cnt_*`).
+2. **Joint MDL across rules:** penalising extra distinct predicate symbols
+   (`+0.35 * len(distinct_preds)`) prefers reusing an active predicate across
+   rules rather than inventing spurious 1-pair predicates during LOO folds.
+3. **Decision-list cascade negatives for `erase` + clean two-pass narrowing:**
+   `Pass 0` keeps direct actions lean (preserving speed on large grids like
+   `aa4ec2a5`), while `Pass 1` replaces constant `recolor_<c>` with colour-free
+   relational lookups; `erase` also mines cascade negatives outside objects
+   already handled by higher-priority non-destructive rules.
+
+### Updated Zero-Training Results (`benchmark_summary.md`)
+
+- **ARC-2 eval (120 tasks):**
+  - Stage 2 `reactive_policy`: **`2 / 2 @1` (`100.0%`, `0 FP`)** — doubled from
+    `1/1` by solving **`e3721c99`** (`LOO = 2/2`, `lens = [9, 8] -> 11` steps on
+    test, all `900/900` cells exact in `2.79s`):
+    `((col==5)) -> recolor_by_holes_match; ((col==5)) -> erase`.
+  - **Ensemble:** `3 / 3 ->` **`4 / 4` (`100.0%`, `0 FP`)** (`modules 2/2`,
+    `program 2/2`).
+- **ARC-1 eval (400 tasks):**
+  - Stage 2 `reactive_policy`: **`6 / 7 @1` (`85.7%`, `LOO = 1.0: 4/4 = 100%`)**
+    — gained unique task **`1e81d6f9`** (`LOO = 3/3`, `lens = [3, 5, 5] -> 4`
+    steps, `0.81s`): `((is_col_inside_other and not inside_other)) -> erase`.
+  - **Total `ProgramRLModule`:** **`48 / 55 @1` (`87.3%`, `23` unique)**;
+    **4-module `agree` ensemble:** `114 ->` **`115 / 400`** (oracle **`117 / 400`**).
+
+---
+
+## 6. Ablation 5 — Online / Curriculum `MacroBank` Benchmark (`scripts/macro_bank_eval.py`)
+
+Starting from an empty `MacroBank()` (0% training split leakage, 0% gradient
+updates), we evaluated `N = 120` ARC-1 evaluation tasks across 3 randomized
+orderings (`seconds = 3.0`, `two_phase`) and tested zero-gradient transfer of
+the resulting bank to ARC-2 (`N = 120`, `runs/macro_bank_online.json`):
+
+| Condition | `ok1 / general_ok` | `mean_close` | Total CPU | Median Speedup (solved) | Gained / Lost |
+| --- | :---: | :---: | :---: | :---: | --- |
+| `cold` (ARC-1, `N=120`) | `7 / 8` (87.5%) | `0.4377` | `308.2s` | `1.00×` | baseline |
+| `online seed=0` (`4` macros) | **`8 / 9` (88.9%)** | **`0.4491`** | `300.6s` | **`1.16×`** | `+e41c6fd3` / `0` |
+| `online seed=1` (`4` macros) | **`8 / 9` (88.9%)** | **`0.4494`** | `301.1s` | **`1.25×`** | `+e41c6fd3` / `0` |
+| `online seed=2` (`4` macros) | **`8 / 9` (88.9%)** | **`0.4490`** | `300.4s` | **`1.24×`** | `+e41c6fd3` / `0` |
+| `transfer ARC-1 -> ARC-2` (`N=120`) | `0 / 0` vs `0 / 0` | `0.2854` vs `0.2877` | `325.2s` vs `326.1s` | — | neutral (`-0.0023`, 1 FP pruned) |
+
+**Takeaway:** Within-distribution online macro promotion is consistently
+positive across all 3 random permutations (`+1` solved, `0` lost, `+0.0115`
+closeness, `1.16–1.25×` speedup) with zero gradient updates. Direct transfer of
+just 4 ARC-1 macros to ARC-2 is neutral, confirming ARC-2 relies on distinct
+compositional motifs.
+
+---
+
+## 7. Ablation 6 — Live Controlled Non-Reasoning LLM A/B (`scripts/controlled_llm_eval.py`)
+
+Evaluated `google/gemma-4-31b-it` via OpenRouter with **`reasoning` disabled**
+(`temperature = 0`) and `--zero-shot-prior` across all 4 arms on the fixed ARC-1
+(`N = 24`, `runs/controlled_llm_arc1_openrouter.jsonl`) and ARC-2 (`N = 20`,
+`runs/controlled_llm_arc2_openrouter.jsonl`) panels:
+
+| Split & Arm | N | Solved | Parsed | Shape OK | Inv OK | Mean Cell Acc | Avg Calls | Avg Sec |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARC-1 `baseline_1pass` | 24 | **5** | 16 | 16 | 14 | `58.3%` | 1.00 | 6.7 |
+| ARC-1 `induce_apply` | 24 | **5** | 23 | 23 | 23 | **`87.0%`** | 2.04 | 5.3 |
+| ARC-1 `controlled_full` | 24 | **6** | 22 | 22 | 22 | `82.8%` | 4.08 | 11.0 |
+| ARC-1 `residual_controlled` | 24 | **6** | 22 | 22 | 22 | `83.2%` | 4.21 | 10.9 |
+| ARC-2 `baseline_1pass` | 20 | **0** | 12 | 8 | 11 | `34.0%` | 1.00 | 4.4 |
+| ARC-2 `induce_apply` | 20 | **0** | 18 | 12 | 18 | `51.1%` | 2.20 | 6.4 |
+| ARC-2 `controlled_full` | 20 | **0** | **20** | **16** | **18** | **`66.1%`** | 4.15 | 10.8 |
+| ARC-2 `residual_controlled` | 20 | **0** | 19 | 14 | 17 | `55.6%` | 4.25 | 11.7 |
+
+**Key findings from the live A/B:**
+- Separating `INDUCE -> VERIFY_ON_TRAIN -> APPLY_TEST` + `PATCH` + `invariants`
+  without any opaque `<think>` tokens dramatically lifts structural validity
+  (`parsed 16 -> 23/24` on ARC-1, `12 -> 20/20` on ARC-2; `shape_ok 8 -> 16/20`
+  on ARC-2) and cell accuracy (`+28.7%` on ARC-1, **`+32.1%`** on ARC-2), and
+  improves ARC-1 solves from `5` to **`6`** (gaining `fc754716`, `ef26cbf6`,
+  `009d5c81`; union across arms = `9/24`).
+- On ARC-2, non-reasoning 31B LLM solves `0/20` across all 4 arms (including
+  `aa4ec2a5`, which our zero-training reactive RL solves in `1.22s` on CPU).
+- `residual_controlled` currently fires on only `1/24` ARC-1 and `2/20` ARC-2
+  tasks because `extract_residual_prefix` requires `0 broken cells` at `max_steps=2`
+  within `4s`; relaxing to clean shape-crop / monotonic prefixes from full Stage-1
+  search is the main lever to activate RL→LLM handoff on more tasks.
+
+---
+
+## 8. Next Research Directions
+
+1. **Higher-order relational actions for Stage 2→3 (`d35bdbdc` & pair-to-pair chains):**
+   extend reactive rules from single-object lookups to paired container/target
+   updates (e.g. transferring an inner colour and consuming the donor frame).
+2. **Loosening `extract_residual_prefix` for clean shape-crop / Stage-1 prefixes:**
+   route verified `crop_*` / partial Stage-1 prefixes (e.g. ARC-2 `67e490f4`
+   `0.950`, `58490d8a` `0.946`, `6ffbe589` `0.937`) directly into `controlled_llm`
+   so RL→LLM handoff fires on 15–30% of unsolved tasks instead of 5–10%.
+3. **Full ARC-2 LLM baseline (`llm_hosted.py` / controlled protocol):** add LLM
+   predictions into `source_answers_arc2_eval.json` to measure 4-source synergy
+   on ARC-2 alongside ARC-1.

@@ -158,3 +158,36 @@ def test_program_rl_module_falls_back_to_reactive_policy():
     assert out["rl_verified"] is True
     assert out["module_results"]["stage"] == "reactive_policy"
     assert out["solution"] is not None and np.array_equal(out["solution"], te_out)
+
+
+def test_reactive_policy_relational_holes_legend_and_cascade_erase():
+    """Variable-colour hole-count legend separated by a full-span divider:
+    grey objects match legend colours by hole count, unmatched grey objects erase."""
+    def make_pair(col_h0: int, col_h1: int, include_h0_legend: bool = True):
+        inp = np.zeros((11, 12), dtype=int)
+        # Full-span divider bar of colour 1 at row 4
+        inp[4, :] = 1
+        # Legend above divider (rows 0..3): 0-hole solid 2x2 and 1-hole 3x3 ring
+        if include_h0_legend:
+            inp[1:3, 1:3] = col_h0
+        inp[0:3, 5:8] = col_h1
+        inp[1, 6] = 0
+        # Target grey (5) objects below divider: 0-hole, 1-hole, and 2-hole (unmatched -> erased)
+        inp[6:8, 1:3] = 5
+        inp[6:9, 4:7] = 5
+        inp[7, 5] = 0
+        inp[6:11, 8:11] = 5
+        inp[7, 9] = 0
+        inp[9, 9] = 0
+        out = inp.copy()
+        out[6:8, 1:3] = col_h0 if include_h0_legend else 0
+        out[6:9, 4:7] = np.where(inp[6:9, 4:7] == 5, col_h1, 0)
+        out[6:11, 8:11] = 0
+        return inp, out
+
+    pairs = [make_pair(2, 3, True), make_pair(4, 6, True)]
+    te_in, te_out = make_pair(7, 8, False)
+
+    res = solve_reactive_policy(pairs, te_in, seconds=4.0, min_loo_rate=1.0)
+    assert res.solved and res.verified and res.loo_rate == 1.0
+    assert res.test_grid is not None and np.array_equal(res.test_grid, te_out)

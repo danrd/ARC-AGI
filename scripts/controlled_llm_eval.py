@@ -25,8 +25,10 @@ import dataclasses
 import json
 import os
 import sys
+import threading
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -105,24 +107,36 @@ def grade_grid(grid: Optional[np.ndarray], target: np.ndarray) -> Dict[str, Any]
     }
 
 
-def build_residual_fn(prior_path: Optional[Path], rl_seconds: float, seed: int = 0) -> Callable:
-    """Lazy RL prefix finder for `residual_controlled`, loading `ProgramPriorNet` once."""
+def build_residual_fn(
+    prior_path: Optional[Path],
+    rl_seconds: float,
+    seed: int = 0,
+    zero_shot_prior: bool = False,
+) -> Callable:
+    """Lazy RL prefix finder for `residual_controlled`."""
     state: Dict[str, Any] = {"loaded": False, "net": None}
+    lock = threading.Lock()
 
     def find_residual(pairs, test_input) -> Optional[ResidualPrefix]:
         from rl.shape_programs import search_shape_program
 
-        if not state["loaded"]:
-            state["loaded"] = True
-            if prior_path is not None and prior_path.exists():
-                import torch
+        if zero_shot_prior:
+            from rl.zero_shot_prior import task_diff_prior
 
-                from rl.program_policy import load_prior
+            prior_fn = task_diff_prior
+        else:
+            with lock:
+                if not state["loaded"]:
+                    state["loaded"] = True
+                    if prior_path is not None and prior_path.exists():
+                        import torch
 
-                torch.set_num_threads(1)
-                state["net"] = load_prior(prior_path)
-        net = state["net"]
-        prior_fn = None if net is None else (lambda e, p: net.predict(e, p, temperature=1.2, floor=0.05))
+                        from rl.program_policy import load_prior
+
+                        torch.set_num_threads(1)
+                        state["net"] = load_prior(prior_path)
+            net = state["net"]
+            prior_fn = None if net is None else (lambda e, p: net.predict(e, p, temperature=1.2, floor=0.05))
         sf = search_shape_program(
             pairs, test_inputs=[test_input], seconds=rl_seconds, max_steps=2,
             search_kind="best_first", rng=np.random.default_rng(seed), prior_fn=prior_fn,
@@ -132,7 +146,7 @@ def build_residual_fn(prior_path: Optional[Path], rl_seconds: float, seed: int =
     return find_residual
 
 
-def make_openai_ask_fn(base_url: str, model: str, api_key: str, timeout: float = 300.0) -> AskFn:
+def make_openai_ask_fn(base_url: str, model: str, api_key: str, timeout: float = 180.0, tries: int = 3) -> AskFn:
     """OpenAI-compatible `ask_fn` for OpenRouter / vLLM / Ollama (with `reasoning` disabled)."""
     from openai import OpenAI
 
@@ -140,14 +154,23 @@ def make_openai_ask_fn(base_url: str, model: str, api_key: str, timeout: float =
 
     def ask(prompt: str, max_tokens: int) -> str:
         extra = {"reasoning": {"enabled": False}} if "openrouter.ai" in base_url else {}
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-            max_tokens=max_tokens,
-            extra_body=extra or None,
-        )
-        return resp.choices[0].message.content or ""
+        last_exc: Optional[Exception] = None
+        for attempt in range(tries):
+            try:
+                resp = client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0,
+                    max_tokens=max_tokens,
+                    extra_body=extra or None,
+                )
+                return resp.choices[0].message.content or ""
+            except Exception as exc:  # noqa: BLE001 - retry transient 429/5xx network hiccups
+                last_exc = exc
+                if attempt + 1 < tries:
+                    time.sleep(2.0 * (attempt + 1))
+        assert last_exc is not None
+        raise last_exc
 
     return ask
 
@@ -165,6 +188,7 @@ def evaluate_arms(
     skip: Sequence[str] = (),
     use_patch: bool = True,
     residual_fn: Optional[Callable] = None,
+    workers: int = 1,
     clock=time.time,
 ) -> List[Dict[str, Any]]:
     """Run every `(task_id, arm)` not yet present in `out_path` or `skip`."""
@@ -173,15 +197,19 @@ def evaluate_arms(
     started = clock()
     records: List[Dict[str, Any]] = []
     residual_cache: Dict[str, Optional[ResidualPrefix]] = {}
+    write_lock = threading.Lock()
+    res_lock = threading.Lock()
 
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    for task_id in task_ids:
+
+    def _run_task(task_id: str) -> List[Dict[str, Any]]:
         if hours is not None and clock() - started > hours * 3600:
-            break
+            return []
         ch = challenges[task_id]
         sol = np.asarray(solutions[task_id][0], dtype=int)
         pairs = [(np.asarray(p["input"], dtype=int), np.asarray(p["output"], dtype=int)) for p in ch["train"]]
         test_in = np.asarray(ch["test"][0]["input"], dtype=int)
+        local_rows: List[Dict[str, Any]] = []
 
         for arm in arms:
             if (task_id, arm) in finished:
@@ -190,15 +218,20 @@ def evaluate_arms(
                 break
             residual = None
             if arm == "residual_controlled" and residual_fn is not None:
-                if task_id not in residual_cache:
-                    residual_cache[task_id] = residual_fn(pairs, test_in)
-                residual = residual_cache[task_id]
+                with res_lock:
+                    has_it = task_id in residual_cache
+                if not has_it:
+                    found_res = residual_fn(pairs, test_in)
+                    with res_lock:
+                        residual_cache[task_id] = found_res
+                with res_lock:
+                    residual = residual_cache[task_id]
             cfg = ControlledConfig(arm=arm, use_patch=use_patch)
             try:
                 res = run_controlled_protocol(pairs, test_in, ask_fn=ask_fn, config=cfg, residual=residual)
                 grades = grade_grid(res.grid, sol)
                 err_msg = None
-            except Exception as exc:  # noqa: BLE001 - keep Kaggle notebook running if one task exceeds context
+            except Exception as exc:  # noqa: BLE001 - keep batch running if one task exceeds context
                 from orchestration.controlled_llm import ControlledResult
 
                 res = ControlledResult(arm=arm)
@@ -228,16 +261,27 @@ def evaluate_arms(
                 "revised_hypothesis": (res.revised_hypothesis or "")[:600],
                 "trace": [dataclasses.asdict(step) for step in res.trace],
             }
-            records.append(row)
-            with open(out_path, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-            print(
-                f"{task_id} [{arm}]: solved={row['solved']} parsed={row['parsed']} "
-                f"train_ok={row['train_check_passed']} inv_ok={row['invariants_ok']} "
-                f"patch={row['used_patch_format']} res={row['used_residual']} "
-                f"calls={row['calls']} {row['seconds']}s",
-                flush=True,
-            )
+            local_rows.append(row)
+            with write_lock:
+                with open(out_path, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+                print(
+                    f"{task_id} [{arm}]: solved={row['solved']} parsed={row['parsed']} "
+                    f"train_ok={row['train_check_passed']} inv_ok={row['invariants_ok']} "
+                    f"patch={row['used_patch_format']} res={row['used_residual']} "
+                    f"calls={row['calls']} {row['seconds']}s",
+                    flush=True,
+                )
+        return local_rows
+
+    if workers <= 1:
+        for tid in task_ids:
+            records.extend(_run_task(tid))
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_run_task, tid) for tid in task_ids]
+            for fut in as_completed(futs):
+                records.extend(fut.result())
     return records
 
 
@@ -288,6 +332,9 @@ def main() -> int:
     parser.add_argument("--no-patch", action="store_true", help="disable sparse PATCH output format")
     parser.add_argument("--rl-seconds", type=float, default=4.0, help="CPU seconds for residual RL prefix search")
     parser.add_argument("--prior", type=Path, default=DEFAULT_PRIOR)
+    parser.add_argument("--zero-shot-prior", action="store_true",
+                        help="use zero-training task_diff_prior for residual RL prefix search")
+    parser.add_argument("--workers", type=int, default=1, help="concurrent task threads (for hosted APIs)")
     parser.add_argument("--context", type=int, default=8192, help="local llama.cpp context window")
     parser.add_argument("--prompt-lookup", type=int, default=None, help="optional speculative prompt-lookup tokens")
     parser.add_argument("--limit", type=int, default=None)
@@ -308,7 +355,8 @@ def main() -> int:
         parser.error("--model is required unless --report is passed")
 
     task_ids, tags = load_task_list(args.dataset, args.split, args.tasks_file, args.limit, args.shard, args.shards)
-    residual_fn = build_residual_fn(args.prior, args.rl_seconds) if "residual_controlled" in args.arms else None
+    residual_fn = (build_residual_fn(args.prior, args.rl_seconds, zero_shot_prior=args.zero_shot_prior)
+                   if "residual_controlled" in args.arms else None)
 
     module = None
     if args.base_url:
@@ -333,7 +381,7 @@ def main() -> int:
         evaluate_arms(
             args.dataset, args.split, task_ids, tags, args.arms, ask_fn, args.out,
             hours=args.hours, skip=args.skip, use_patch=not args.no_patch,
-            residual_fn=residual_fn,
+            residual_fn=residual_fn, workers=args.workers,
         )
     finally:
         if module is not None:

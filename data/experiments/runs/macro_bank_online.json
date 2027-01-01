@@ -1,0 +1,181 @@
+{
+ "dataset": "ARC",
+ "split": "evaluation",
+ "panel_size": 120,
+ "seconds": 3.0,
+ "search": "two_phase",
+ "cold_summary": {
+  "n": 120,
+  "solved": 8,
+  "general_ok": 8,
+  "ok1": 7,
+  "precision": 0.875,
+  "mean_close": 0.4377,
+  "total_cpu_s": 308.18,
+  "median_solved_s": 0.156
+ },
+ "online_summaries": [
+  {
+   "n": 120,
+   "solved": 9,
+   "general_ok": 9,
+   "ok1": 8,
+   "precision": 0.8889,
+   "mean_close": 0.4491,
+   "total_cpu_s": 300.6,
+   "median_solved_s": 0.211,
+   "order_seed": 0,
+   "gained": [
+    "e41c6fd3"
+   ],
+   "lost": [],
+   "grid_macros": 0,
+   "program_macros": 4,
+   "median_speedup_solved": 1.158
+  },
+  {
+   "n": 120,
+   "solved": 9,
+   "general_ok": 9,
+   "ok1": 8,
+   "precision": 0.8889,
+   "mean_close": 0.4494,
+   "total_cpu_s": 301.07,
+   "median_solved_s": 0.218,
+   "order_seed": 1,
+   "gained": [
+    "e41c6fd3"
+   ],
+   "lost": [],
+   "grid_macros": 0,
+   "program_macros": 4,
+   "median_speedup_solved": 1.248
+  },
+  {
+   "n": 120,
+   "solved": 9,
+   "general_ok": 9,
+   "ok1": 8,
+   "precision": 0.8889,
+   "mean_close": 0.449,
+   "total_cpu_s": 300.4,
+   "median_solved_s": 0.172,
+   "order_seed": 2,
+   "gained": [
+    "e41c6fd3"
+   ],
+   "lost": [],
+   "grid_macros": 0,
+   "program_macros": 4,
+   "median_speedup_solved": 1.241
+  }
+ ],
+ "transfer": {
+  "target_dataset": "ARC2",
+  "cold": {
+   "n": 120,
+   "solved": 1,
+   "general_ok": 0,
+   "ok1": 0,
+   "precision": 0.0,
+   "mean_close": 0.2877,
+   "total_cpu_s": 326.06,
+   "median_solved_s": null
+  },
+  "with_bank": {
+   "n": 120,
+   "solved": 0,
+   "general_ok": 0,
+   "ok1": 0,
+   "precision": 0.0,
+   "mean_close": 0.2854,
+   "total_cpu_s": 325.2,
+   "median_solved_s": null
+  },
+  "mean_close_delta": -0.0023
+ },
+ "sample_bank": {
+  "grid_macros": [],
+  "program_macros": [
+   {
+    "steps": [
+     [
+      "color_inner_part",
+      "1",
+      "all",
+      null
+     ],
+     [
+      "stroke_inside",
+      "2",
+      "fills_its_box",
+      null
+     ],
+     [
+      "stroke_inside",
+      "2",
+      "fills_its_box",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 3.95
+   },
+   {
+    "steps": [
+     [
+      "erase",
+      "3",
+      "touching_edge",
+      null
+     ],
+     [
+      "symmetric_restoration",
+      "3",
+      "all",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 2.25
+   },
+   {
+    "steps": [
+     [
+      "recolor",
+      "regions",
+      "largest",
+      null
+     ],
+     [
+      "recolor",
+      "regions",
+      "smallest",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 3.5
+   },
+   {
+    "steps": [
+     [
+      "stroke_cross",
+      "1",
+      "all",
+      null
+     ],
+     [
+      "color_inner_holes",
+      "0",
+      "all",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 2.3
+   }
+  ]
+ },
+ "wall_seconds": 474.9
+}

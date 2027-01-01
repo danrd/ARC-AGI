@@ -291,7 +291,7 @@ graph TD
   data["data (9)"]
   orchestration["orchestration (24)"]
   rl["rl (28)"]
-  scripts["scripts (33)"]
+  scripts["scripts (34)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (19)"]
   tests["tests (116)"]
@@ -300,17 +300,17 @@ graph TD
   tests -->|51| symbolic
   tests -->|48| subsymbolic
   tests -->|46| orchestration
+  scripts -->|37| rl
   orchestration -->|33| subsymbolic
-  scripts -->|33| rl
   rl -->|30| symbolic
   tests -->|24| data
+  scripts -->|16| data
   tests -->|16| scripts
-  scripts -->|15| data
   rl -->|14| data
+  scripts -->|11| symbolic
   orchestration -->|10| rl
   scripts -->|10| orchestration
   scripts -->|10| subsymbolic
-  scripts -->|10| symbolic
   orchestration -->|9| symbolic
   orchestration -->|5| data
   data -->|3| rl
@@ -333,7 +333,7 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 16 |
+| `data.datasets.splits` | 17 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -374,16 +374,16 @@ graph TD
 | `rl.policy` | 5 |
 | `rl.program_env` | 18 |
 | `rl.program_policy` | 7 |
-| `rl.program_search` | 16 |
+| `rl.program_search` | 17 |
 | `rl.reactive_policy` | 2 |
 | `rl.rl_job` | 7 |
 | `rl.rl_module` | 8 |
 | `rl.search_hints` | 20 |
-| `rl.shape_programs` | 8 |
+| `rl.shape_programs` | 9 |
 | `rl.strokes` | 5 |
 | `rl.training` | 15 |
 | `rl.utils` | 10 |
-| `rl.zero_shot_prior` | 4 |
+| `rl.zero_shot_prior` | 6 |
 | `scripts.benchmark_summary` | 0 |
 | `scripts.check_invariants` | 0 |
 | `scripts.compare_llm_arms` | 0 |
@@ -396,6 +396,7 @@ graph TD
 | `scripts.kaggle_queue` | 0 |
 | `scripts.kaggle_worker` | 0 |
 | `scripts.llm_hosted` | 1 |
+| `scripts.macro_bank_eval` | 0 |
 | `scripts.module_map` | 0 |
 | `scripts.program_prior_check` | 0 |
 | `scripts.program_reuse_check` | 0 |
@@ -437,7 +438,7 @@ graph TD
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 4 |
 | `symbolic.invariants` | 6 |
-| `symbolic.macro_bank` | 3 |
+| `symbolic.macro_bank` | 4 |
 | `symbolic.object_transitions` | 3 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |

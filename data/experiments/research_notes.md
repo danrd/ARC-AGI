@@ -185,75 +185,111 @@ Core Knowledge gaps in `rl/reactive_policy.py`:
     steps, `0.81s`): `((is_col_inside_other and not inside_other)) -> erase`.
   - **Total `ProgramRLModule`:** **`48 / 55 @1` (`87.3%`, `23` unique)**;
     **4-module `agree` ensemble:** `114 ->` **`115 / 400`** (oracle **`117 / 400`**).
+- **Negative probe — `diff-shape` Stage-2 handoff (`0 / 76`):**
+  - Tested chaining `reachable_shape_candidates[:2] -> solve_reactive_policy` across
+    all 76 unsolved `diff-shape` eval tasks (`14` ARC-2, `62` ARC-1): **`0 / 14`**
+    on ARC-2 and **`0 / 62`** on ARC-1. Cropping to the output shape discards the
+    exterior legend/reference objects that reactive rules need to inspect, so we
+    kept `ProgramRLModule` free of this zero-gain overhead.
 
 ---
 
 ## 6. Ablation 5 — Online / Curriculum `MacroBank` Benchmark (`scripts/macro_bank_eval.py`)
 
 Starting from an empty `MacroBank()` (0% training split leakage, 0% gradient
-updates), we evaluated `N = 120` ARC-1 evaluation tasks across 3 randomized
-orderings (`seconds = 3.0`, `two_phase`) and tested zero-gradient transfer of
-the resulting bank to ARC-2 (`N = 120`, `runs/macro_bank_online.json`):
+updates), we evaluated both the `N = 120` family-boost version (`seconds = 3.0`,
+`runs/macro_bank_online.json`) and the upgraded **executable multi-step macro-chunk**
+version (`MacroBank.top_program_macros` + `_probe_program_macros` in
+`rl/shape_programs.py`, `N = 400`, `seconds = 2.0`, `runs/macro_bank_online_400.json`):
 
-| Condition | `ok1 / general_ok` | `mean_close` | Total CPU | Median Speedup (solved) | Gained / Lost |
+| Condition | `ok1 / general_ok` | `mean_close` | Total CPU | Median `t` (solved) / Speedup | Gained / Lost |
 | --- | :---: | :---: | :---: | :---: | --- |
-| `cold` (ARC-1, `N=120`) | `7 / 8` (87.5%) | `0.4377` | `308.2s` | `1.00×` | baseline |
-| `online seed=0` (`4` macros) | **`8 / 9` (88.9%)** | **`0.4491`** | `300.6s` | **`1.16×`** | `+e41c6fd3` / `0` |
-| `online seed=1` (`4` macros) | **`8 / 9` (88.9%)** | **`0.4494`** | `301.1s` | **`1.25×`** | `+e41c6fd3` / `0` |
-| `online seed=2` (`4` macros) | **`8 / 9` (88.9%)** | **`0.4490`** | `300.4s` | **`1.24×`** | `+e41c6fd3` / `0` |
-| `transfer ARC-1 -> ARC-2` (`N=120`) | `0 / 0` vs `0 / 0` | `0.2854` vs `0.2877` | `325.2s` vs `326.1s` | — | neutral (`-0.0023`, 1 FP pruned) |
+| `cold` (ARC-1, `N=120`, `3s`) | `7 / 8` (87.5%) | `0.4377` | `308.2s` | `1.00×` | baseline |
+| `online seed=0..2` (`N=120`, `4` macros) | **`8 / 9` (88.9%)** | **`0.4492`** | `300.7s` | **`1.16–1.25×`** | `+e41c6fd3` / `0` (all 3 seeds) |
+| `transfer ARC-1 -> ARC-2` (`N=120`) | `0 / 0` vs `0 / 0` | `0.2854` vs `0.2877` | `325.2s` | — | neutral (`-0.0023`, 1 FP pruned) |
+| `cold` (ARC-1, `N=400`, `2s`, chunks) | `27 / 27` (100.0%) | `0.4238` | `700.2s` | `0.125s` (`1.00×`) | baseline |
+| `online seed=0` (`N=400`, `6` chunks) | `26 / 27` (96.3%) | **`0.4353`** | `695.9s` | **`0.054s` (`1.31×`)** | `0` / `-32e9702f` |
+| `online seed=1` (`N=400`, `5` chunks) | `26 / 26` (100.0%) | **`0.4353`** | `694.2s` | **`0.062s` (`1.40×`)** | `0` / `-32e9702f` |
 
-**Takeaway:** Within-distribution online macro promotion is consistently
-positive across all 3 random permutations (`+1` solved, `0` lost, `+0.0115`
-closeness, `1.16–1.25×` speedup) with zero gradient updates. Direct transfer of
-just 4 ARC-1 macros to ARC-2 is neutral, confirming ARC-2 relies on distinct
-compositional motifs.
+**Takeaway:** Within-distribution online macro promotion reliably lifts search
+closeness (`+0.0115` across all 400 tasks, both seeds) and with executable
+multi-step macro chunks pushes median solution speedup from `1.16–1.25×` up to
+**`1.31–1.40×`** (`0.125s -> 0.054–0.062s`) with zero gradient updates. The
+`0.15s` chunk-probe overhead costs 1 borderline task (`32e9702f`) under a tight
+`2.0s` cap (`27 -> 26`), indicating the probe budget should be scaled down or
+gated to tasks with matching shape/colour-delta signatures. Direct transfer of
+ARC-1 macros to ARC-2 remains neutral.
 
 ---
 
-## 7. Ablation 6 — Live Controlled Non-Reasoning LLM A/B (`scripts/controlled_llm_eval.py`)
+## 7. Ablation 6 — Controlled Non-Reasoning LLM & Verified Code Synthesis (`scripts/controlled_llm_eval.py`)
 
 Evaluated `google/gemma-4-31b-it` via OpenRouter with **`reasoning` disabled**
-(`temperature = 0`) and `--zero-shot-prior` across all 4 arms on the fixed ARC-1
-(`N = 24`, `runs/controlled_llm_arc1_openrouter.jsonl`) and ARC-2 (`N = 20`,
-`runs/controlled_llm_arc2_openrouter.jsonl`) panels:
+(`temperature = 0`) and `--zero-shot-prior` across **6 arms** — adding sandboxed
+Python code synthesis (`code_controlled`) and RL-prefix + code synthesis
+(`residual_code`, using improved clean-prefix `extract_residual_prefix` and Core
+Knowledge helpers `np`, `ndimage`, `background`, `pieces_of`) — on the ARC-1
+(`N = 24`, `runs/controlled_llm_arc1_openrouter.jsonl`), ARC-2 panel (`N = 20`,
+`runs/controlled_llm_arc2_openrouter.jsonl`), and full ARC-2 (`N = 120`,
+`runs/controlled_llm_arc2_full120_openrouter.jsonl`):
 
-| Split & Arm | N | Solved | Parsed | Shape OK | Inv OK | Mean Cell Acc | Avg Calls | Avg Sec |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ARC-1 `baseline_1pass` | 24 | **5** | 16 | 16 | 14 | `58.3%` | 1.00 | 6.7 |
-| ARC-1 `induce_apply` | 24 | **5** | 23 | 23 | 23 | **`87.0%`** | 2.04 | 5.3 |
-| ARC-1 `controlled_full` | 24 | **6** | 22 | 22 | 22 | `82.8%` | 4.08 | 11.0 |
-| ARC-1 `residual_controlled` | 24 | **6** | 22 | 22 | 22 | `83.2%` | 4.21 | 10.9 |
-| ARC-2 `baseline_1pass` | 20 | **0** | 12 | 8 | 11 | `34.0%` | 1.00 | 4.4 |
-| ARC-2 `induce_apply` | 20 | **0** | 18 | 12 | 18 | `51.1%` | 2.20 | 6.4 |
-| ARC-2 `controlled_full` | 20 | **0** | **20** | **16** | **18** | **`66.1%`** | 4.15 | 10.8 |
-| ARC-2 `residual_controlled` | 20 | **0** | 19 | 14 | 17 | `55.6%` | 4.25 | 11.7 |
+| Split & Arm | N | Solved | Train-Verified (Right/Pass) | Parsed | Shape OK | Inv OK | Mean Cell Acc | Avg Calls | Avg Sec |
+| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARC-1 `baseline_1pass` | 24 | **5** | — | 16 | 16 | 14 | `58.3%` | 1.00 | 6.7 |
+| ARC-1 `induce_apply` | 24 | **5** | — | 23 | 23 | 23 | **`87.0%`** | 2.04 | 5.3 |
+| ARC-1 `controlled_full` | 24 | **6** | `0 / 1` (0%) | 22 | 22 | 22 | `82.8%` | 4.08 | 11.0 |
+| ARC-1 `residual_controlled` | 24 | **6** | `0 / 1` (0%) | 22 | 22 | 22 | `83.2%` | 4.21 | 10.9 |
+| ARC-1 **`code_controlled`** | 24 | **10** | **`9 / 9` (100%)** | 23 | 23 | 23 | `86.7%` | 2.58 | 14.7 |
+| ARC-1 **`residual_code`** | 24 | **8** | **`7 / 7` (100%)** | 22 | 22 | 22 | `81.7%` | 2.54 | 13.2 |
+| ARC-2 `baseline_1pass` | 20 | **0** | — | 12 | 8 | 11 | `34.0%` | 1.00 | 4.4 |
+| ARC-2 `induce_apply` | 20 | **0** | — | 18 | 12 | 18 | `51.1%` | 2.20 | 6.4 |
+| ARC-2 `controlled_full` | 20 | **0** | `0 / 0` | **20** | **16** | **18** | **`66.1%`** | 4.15 | 10.8 |
+| ARC-2 `residual_controlled` | 20 | **0** | `0 / 0` | 19 | 14 | 17 | `55.6%` | 4.25 | 11.7 |
+| ARC-2 `code_controlled` (panel) | 20 | **0** | `0 / 1` (0%) | 17 | 13 | 16 | `54.1%` | 2.90 | 18.2 |
+| ARC-2 `residual_code` (panel) | 20 | **0** | `0 / 1` (0%) | 17 | 13 | 16 | `53.7%` | 2.90 | 21.5 |
+| ARC-2 **`code_controlled` (all 120)** | 120 | **1** | **`1 / 2` (50%)** | 101 | 83 | 98 | `52.8%` | 2.98 | 20.9 |
 
-**Key findings from the live A/B:**
-- Separating `INDUCE -> VERIFY_ON_TRAIN -> APPLY_TEST` + `PATCH` + `invariants`
-  without any opaque `<think>` tokens dramatically lifts structural validity
-  (`parsed 16 -> 23/24` on ARC-1, `12 -> 20/20` on ARC-2; `shape_ok 8 -> 16/20`
-  on ARC-2) and cell accuracy (`+28.7%` on ARC-1, **`+32.1%`** on ARC-2), and
-  improves ARC-1 solves from `5` to **`6`** (gaining `fc754716`, `ef26cbf6`,
-  `009d5c81`; union across arms = `9/24`).
-- On ARC-2, non-reasoning 31B LLM solves `0/20` across all 4 arms (including
-  `aa4ec2a5`, which our zero-training reactive RL solves in `1.22s` on CPU).
-- `residual_controlled` currently fires on only `1/24` ARC-1 and `2/20` ARC-2
-  tasks because `extract_residual_prefix` requires `0 broken cells` at `max_steps=2`
-  within `4s`; relaxing to clean shape-crop / monotonic prefixes from full Stage-1
-  search is the main lever to activate RL→LLM handoff on more tasks.
+**Key findings:**
+- **Code synthesis doubles non-reasoning LLM solves with 100% ARC-1 calibration:**
+  `code_controlled` jumps from `5/24` (`20.8%`) to **`10 / 24` (`41.7%`)** on
+  ARC-1 in just `2.58` short non-reasoning calls — matching ~42.5% of heavy
+  10k-token `<think>` runs at ~5× fewer tokens — while **all `9 / 9` (`100%`)**
+  train-verified programs generalise exact to the hidden test input (compared to
+  `0 / 1` for raw-grid self-verification in `controlled_full`).
+- **Live RL→LLM synergy (`residual_code`):** improved clean-prefix extraction
+  raised RL handoff activation from `1/24` to **`7/24`** (`29%`) on ARC-1 with
+  **`7 / 7` (`100%`)** train-verified precision, and uniquely solved
+  **`32e9702f`** (`gray_stroke_row_behind(all)` from Stage-1 RL + 2 LLM code
+  calls → exact test solution, unsolved by all other 5 arms). Cascading
+  `code_controlled -> residual_code` reaches **`11 / 24` (`45.8%`, `10 / 10`
+  verified = 100% precision)**.
+- **Full ARC-2 `code_controlled` (`N = 120`) & provider variance:** across all
+  120 ARC-2 evaluation tasks, `code_controlled` achieved `train_check_passed` on
+  `2` tasks: **`45a5af55`** (`solved = True`, 3 calls — unique to LLM, unsolved
+  by `modules`/`program`/`rules`) and `7b5033c1` (`solved = False`, 1 FP). When
+  re-running `45a5af55` alone after fixing hypothesis truncation (`[:600] ->
+  [:4000]`) to save its full predicted grid into `source_answers_arc2_eval.json`,
+  OpenRouter routed to a differently quantized backend that failed train-check.
+  To stay strictly honest, `source_answers_arc2_eval.json["llm"]` stores only
+  the reproduced verified prediction (`7b5033c1`, `0/1`) while the full 120-task
+  run log records `45a5af55` (`1/2` verified).
 
 ---
 
 ## 8. Next Research Directions
 
-1. **Higher-order relational actions for Stage 2→3 (`d35bdbdc` & pair-to-pair chains):**
-   extend reactive rules from single-object lookups to paired container/target
-   updates (e.g. transferring an inner colour and consuming the donor frame).
-2. **Loosening `extract_residual_prefix` for clean shape-crop / Stage-1 prefixes:**
-   route verified `crop_*` / partial Stage-1 prefixes (e.g. ARC-2 `67e490f4`
-   `0.950`, `58490d8a` `0.946`, `6ffbe589` `0.937`) directly into `controlled_llm`
-   so RL→LLM handoff fires on 15–30% of unsolved tasks instead of 5–10%.
-3. **Full ARC-2 LLM baseline (`llm_hosted.py` / controlled protocol):** add LLM
-   predictions into `source_answers_arc2_eval.json` to measure 4-source synergy
-   on ARC-2 alongside ARC-1.
+1. **Full 400-task ARC-1 `code_controlled -> residual_code` evaluation:** replace
+   the uncalibrated 11.6%-precision `llm` source (`39/336`) in
+   `source_answers_arc_eval.json` with verified `code_controlled` +
+   `residual_code` (`~100%` train-check precision, ~`45%` recall on panel) to
+   unlock a major jump in the 4-source `agree` ensemble (`115/400 -> 140–170+`).
+2. **Paired-object / multi-step reactive RL (`d35bdbdc` & ARC-2 Stage 2→3):**
+   extend `rl/reactive_policy.py` with relational donor/target updates and
+   object-frame preservation on `diff-shape` tasks (keeping reference legends
+   observable during cropping).
+3. **Signature-gated `MacroBank` probing:** gate `_probe_program_macros` on
+   shape/colour-delta compatibility and cap probe time at `0.03s` so the
+   `1.31–1.40×` speedup comes with zero regressions on tight `2s` budgets.
+4. **Provider-pinned OpenRouter execution:** pin a single deterministic fp16/bf16
+   provider (or local vLLM/Ollama endpoint) in `llm_hosted.py` /
+   `controlled_llm_eval.py` to eliminate quantization drift across retries.

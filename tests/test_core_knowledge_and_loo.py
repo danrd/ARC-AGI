@@ -174,3 +174,14 @@ def test_object_transitions_detect_shift_copy_turn_and_contextual_recolor():
     assert res.solved and res.transform == "crop_content->rot90"
     assert promote_shape_solution(bank, res) and bank.grid_macros["crop_content->rot90"].hits == 2
 
+    # 5. Executable program macro chunk solves a colour-shifted 2-step task directly in <= 12 steps.
+    m_in = np.array([[0, 0, 0, 0, 0], [0, 1, 1, 1, 0], [0, 1, 0, 1, 0], [0, 1, 1, 1, 0], [0, 0, 0, 0, 0]])
+    m_out = np.array([[0, 0, 0, 0, 0], [0, 3, 3, 3, 0], [0, 3, 4, 3, 0], [0, 3, 3, 3, 0], [0, 0, 0, 0, 0]])
+    bank2 = MacroBank()
+    bank2.record_program_macro(
+        [("recolor", 2, "all", None), ("recolor", "enclosed", "all", None)],
+        mdl=2.2, general_ok=True,
+    )
+    sf = search_shape_program([(m_in, m_out)], test_inputs=[m_in], seconds=1.0, max_steps=2, bank=bank2)
+    assert sf.solved and sf.steps <= 12
+

@@ -29,9 +29,14 @@ Supports four clean ablation arms on the same `ask_fn(prompt, max_tokens) -> str
 """
 from __future__ import annotations
 
+import ast
+import json
 import re
+import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -45,6 +50,8 @@ ARMS: Tuple[str, ...] = (
     "induce_apply",
     "controlled_full",
     "residual_controlled",
+    "code_controlled",
+    "residual_code",
 )
 
 AskFn = Callable[[str, int], str]
@@ -309,60 +316,80 @@ def extract_residual_prefix(
     found = shape_found.found
     env = shape_found.env
     path = found.path if (found is not None and found.path) else []
-    if len(path) > max_steps:
-        return None
     if not path and tf == "identity":
         return None
 
     from rl.program_search import generalization_stats
     from rl.shape_programs import apply_shape_transform
 
-    if path and env is not None:
-        stats = generalization_stats(env, path)
-        if stats["brittle_selectors"] > 0 or stats["noop_pairs"] > 0 or stats["regressive_steps"] > 0:
-            return None
-
     norm_pairs = [(np.asarray(i, dtype=int), np.asarray(o, dtype=int)) for i, o in pairs]
     norm_test = np.asarray(test_input, dtype=int)
-    prog_actions = [act for _, act in path]
 
-    mid_pairs: List[Tuple[np.ndarray, np.ndarray]] = []
-    for inp, tgt in norm_pairs:
-        pre = inp if tf == "identity" else apply_shape_transform(tf, inp)
-        if pre is None or pre.shape != tgt.shape:
-            return None
-        mid = env.run(prog_actions, pre) if (prog_actions and env is not None) else pre
-        if mid is None or mid.shape != tgt.shape:
-            return None
-        if inp.shape == tgt.shape:
-            # Strict monotonicity: must not break any already-correct cell, and must reduce error.
-            if ((inp == tgt) & (mid != tgt)).any():
-                return None
-            if int((mid != tgt).sum()) >= int((inp != tgt).sum()):
-                return None
-        mid_pairs.append((mid, tgt))
+    # Try longest clean prefix first down to 0 (pure shape transform like `crop_*`/`panel_*`).
+    k_start = min(len(path), max_steps)
+    k_end = 0 if tf != "identity" else 1
+    for k in range(k_start, k_end - 1, -1):
+        sub_path = path[:k]
+        if sub_path and env is not None:
+            stats = generalization_stats(env, sub_path)
+            if stats["brittle_selectors"] > 0 or stats["noop_pairs"] > 0 or stats["regressive_steps"] > 0:
+                continue
 
-    pre_test = norm_test if tf == "identity" else apply_shape_transform(tf, norm_test)
-    if pre_test is None:
-        return None
-    mid_test = env.run(prog_actions, pre_test) if (prog_actions and env is not None) else pre_test
-    if mid_test is None:
-        return None
+        prog_actions = [act for _, act in sub_path]
+        mid_pairs: List[Tuple[np.ndarray, np.ndarray]] = []
+        ok_all = True
+        pair_closes: List[float] = []
+        for inp, tgt in norm_pairs:
+            pre = inp if tf == "identity" else apply_shape_transform(tf, inp)
+            if pre is None or pre.shape != tgt.shape:
+                ok_all = False
+                break
+            mid = env.run(prog_actions, pre) if (prog_actions and env is not None) else pre
+            if mid is None or mid.shape != tgt.shape:
+                ok_all = False
+                break
+            if inp.shape == tgt.shape:
+                # Strict monotonicity on same-shape tasks: never break already-correct cells.
+                if ((inp == tgt) & (mid != tgt)).any():
+                    ok_all = False
+                    break
+                init_err = max(int((inp != tgt).sum()), 1)
+                cur_err = int((mid != tgt).sum())
+                if cur_err >= init_err:
+                    ok_all = False
+                    break
+                pair_closes.append(1.0 - cur_err / init_err)
+            else:
+                pair_closes.append(float((mid == tgt).mean()))
+            mid_pairs.append((mid, tgt))
+        if not ok_all:
+            continue
+        mean_close = float(np.mean(pair_closes)) if pair_closes else 0.0
+        if mean_close < min_closeness:
+            continue
 
-    parts = ([] if tf == "identity" else [tf]) + [f"{a.name}({a.first})" for a in prog_actions]
-    desc = (
-        f"A verified preliminary transform ({' -> '.join(parts)}) already aligned the grids "
-        f"and closed {shape_found.closeness * 100:.0f}% of the difference without breaking any "
-        f"training cells. Only the remaining difference below needs to be completed."
-    )
-    return ResidualPrefix(
-        transform=tf,
-        program=list(shape_found.program),
-        closeness=float(shape_found.closeness),
-        train_pairs=mid_pairs,
-        test_input=mid_test,
-        description=desc,
-    )
+        pre_test = norm_test if tf == "identity" else apply_shape_transform(tf, norm_test)
+        if pre_test is None:
+            continue
+        mid_test = env.run(prog_actions, pre_test) if (prog_actions and env is not None) else pre_test
+        if mid_test is None:
+            continue
+
+        parts = ([] if tf == "identity" else [tf]) + [f"{a.name}({a.first})" for a in prog_actions]
+        desc = (
+            f"A verified preliminary transform ({' -> '.join(parts)}) already aligned the grids "
+            f"and closed {mean_close * 100:.0f}% of the difference without breaking any "
+            f"training cells. Only the remaining difference below needs to be completed."
+        )
+        return ResidualPrefix(
+            transform=tf,
+            program=parts,
+            closeness=mean_close,
+            train_pairs=mid_pairs,
+            test_input=mid_test,
+            description=desc,
+        )
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -532,6 +559,215 @@ def build_repair_prompt(
 
 
 # ---------------------------------------------------------------------------
+# Sandboxed Python code synthesis & verification (`code_controlled` / `residual_code`)
+# ---------------------------------------------------------------------------
+
+_ALLOWED_IMPORTS = frozenset({
+    "numpy", "scipy", "math", "collections", "itertools", "functools", "copy", "heapq", "typing", "symbolic",
+})
+_FORBIDDEN_CALLS = frozenset({
+    "open", "exec", "eval", "compile", "__import__", "input", "breakpoint", "getattr", "setattr", "delattr",
+})
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+_SANDBOX_RUNNER = (
+    f"import sys\nsys.path.insert(0, {_REPO_ROOT!r})\n"
+    + r"""
+import json, collections, itertools, math, copy, heapq
+import numpy as np
+from scipy import ndimage
+from symbolic.cell_features import background
+from symbolic.selectors import pieces_of
+
+payload = json.loads(sys.stdin.read())
+code = payload["code"]
+train_ins = [np.asarray(g, dtype=int) for g in payload["train_ins"]]
+test_in = np.asarray(payload["test_in"], dtype=int)
+
+ns = {
+    "np": np, "numpy": np, "ndimage": ndimage,
+    "collections": collections, "Counter": collections.Counter, "defaultdict": collections.defaultdict,
+    "deque": collections.deque, "itertools": itertools, "math": math, "copy": copy, "heapq": heapq,
+    "background": background, "pieces_of": pieces_of,
+}
+exec(code, ns, ns)
+fn = ns.get("transform")
+if not callable(fn):
+    raise ValueError("Code must define callable `transform(grid)`")
+
+def _to_grid(val):
+    arr = np.asarray(val)
+    if arr.ndim != 2 or arr.size == 0 or arr.shape[0] > 60 or arr.shape[1] > 60:
+        raise ValueError(f"Invalid output shape {arr.shape}")
+    arr = arr.astype(int)
+    if arr.min() < 0 or arr.max() > 9:
+        raise ValueError(f"Output values out of 0..9: [{int(arr.min())}, {int(arr.max())}]")
+    return arr.tolist()
+
+train_outs = [_to_grid(fn(g.copy())) for g in train_ins]
+test_out = _to_grid(fn(test_in.copy()))
+print(json.dumps({"ok": True, "train_outs": train_outs, "test_out": test_out}))
+"""
+)
+
+
+def extract_python_code(reply: str) -> Optional[str]:
+    """Extract the `transform(grid)` Python snippet from an LLM reply."""
+    if not reply:
+        return None
+    fenced = re.findall(r"```(?:python|py)?\s*\n(.*?)```", reply, flags=re.IGNORECASE | re.DOTALL)
+    for block in reversed(fenced):
+        if "def transform" in block:
+            return block.strip()
+    if fenced:
+        return fenced[-1].strip()
+    idx = reply.find("def transform")
+    if idx != -1:
+        return reply[idx:].strip()
+    return None
+
+
+def _check_code_ast(code: str) -> Optional[str]:
+    """Return an error message if `code` fails syntax or sandbox AST safety checks."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return f"SyntaxError: {exc}"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root not in _ALLOWED_IMPORTS:
+                    return f"Disallowed import: {alias.name}"
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".")[0]
+            if root not in _ALLOWED_IMPORTS:
+                return f"Disallowed import from: {node.module}"
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_CALLS:
+                return f"Disallowed call: {node.func.id}"
+        elif isinstance(node, ast.Attribute) and node.attr.startswith("__"):
+            return f"Disallowed dunder attribute: {node.attr}"
+    return None
+
+
+@dataclass
+class CodeExecResult:
+    ok: bool
+    all_exact: bool = False
+    mean_acc: float = 0.0
+    test_grid: Optional[np.ndarray] = None
+    feedback: str = ""
+    error: Optional[str] = None
+
+
+def execute_transform_code(
+    code: str,
+    train_pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+    timeout_s: float = 2.5,
+) -> CodeExecResult:
+    """Safely execute `transform(grid)` in an isolated subprocess with hard timeout."""
+    ast_err = _check_code_ast(code)
+    if ast_err is not None:
+        return CodeExecResult(ok=False, error=ast_err, feedback=f"Code rejected: {ast_err}")
+
+    payload = json.dumps({
+        "code": code,
+        "train_ins": [np.asarray(i, dtype=int).tolist() for i, _ in train_pairs],
+        "test_in": np.asarray(test_input, dtype=int).tolist(),
+    })
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", _SANDBOX_RUNNER],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired:
+        return CodeExecResult(ok=False, error="TimeoutExpired", feedback=f"Execution timed out after {timeout_s}s.")
+
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or proc.stdout or "RuntimeError").strip().splitlines()
+        msg = " | ".join(err_tail[-3:])[:400]
+        return CodeExecResult(ok=False, error=msg, feedback=f"Execution failed: {msg}")
+
+    try:
+        data = json.loads(proc.stdout.strip().splitlines()[-1])
+        train_preds = [np.asarray(g, dtype=int) for g in data["train_outs"]]
+        test_pred = np.asarray(data["test_out"], dtype=int)
+    except Exception as exc:  # noqa: BLE001
+        return CodeExecResult(ok=False, error=str(exc), feedback=f"Malformed sandbox output: {exc}")
+
+    fb_lines = []
+    accs = []
+    all_exact = True
+    for idx, ((_, tgt), pred) in enumerate(zip(train_pairs, train_preds), 1):
+        exact, acc, diff_msg = format_grid_diff(pred, tgt)
+        accs.append(acc)
+        if not exact:
+            all_exact = False
+        fb_lines.append(f"Example {idx}: {diff_msg}")
+    return CodeExecResult(
+        ok=True,
+        all_exact=all_exact,
+        mean_acc=float(np.mean(accs)) if accs else 0.0,
+        test_grid=test_pred,
+        feedback="\n".join(fb_lines),
+    )
+
+
+_CODE_HELPERS_SPEC = (
+    "Available pre-imported helpers (do NOT use external files/network):\n"
+    "- `np` (numpy), `ndimage` (scipy.ndimage), `Counter`, `defaultdict`, `deque`, `math`, `itertools`\n"
+    "- `background(grid) -> int` (most frequent colour, 0 on tie)\n"
+    "- `pieces_of(grid, bg, level) -> list[Piece]` where level=1 (8-conn any fg), level=2 (8-conn per colour), "
+    "'regions'/'enclosed'/'open' (4-conn background patches). Each `Piece` has `.coords` (list of (r,c)), "
+    "`.size`, `.min_i/.max_i/.min_j/.max_j`, `.height`, `.width`, `.colours`, `.main_colour`, `.holes`."
+)
+
+
+def build_code_induce_prompt(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+    contract: str,
+    residual_note: Optional[str] = None,
+) -> str:
+    note = f"\nNote: {residual_note}\n" if residual_note else ""
+    return (
+        "Write a general Python function `def transform(grid: np.ndarray) -> np.ndarray:` that solves "
+        "this ARC grid puzzle for EVERY training example and generalizes to the test input. "
+        "Do NOT hardcode example-specific coordinates or sizes."
+        f"{note}\n\nVerified facts across all examples:\n{contract}\n\n"
+        f"{_CODE_HELPERS_SPEC}\n\n"
+        f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
+        f"Test Input:\n{format_grid_compact(test_input)}\n\n"
+        "First state the rule in 2 short lines, then output a single ```python``` block defining `def transform(grid):`."
+    )
+
+
+def build_code_revise_prompt(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+    contract: str,
+    previous_code: str,
+    exec_feedback: str,
+) -> str:
+    return (
+        "Your previous `transform(grid)` failed deterministic verification on the training examples.\n\n"
+        f"Previous code:\n```python\n{previous_code[:2200]}\n```\n\n"
+        f"Exact deterministic test results:\n{exec_feedback}\n\n"
+        f"Verified facts:\n{contract}\n\n"
+        f"{_CODE_HELPERS_SPEC}\n\n"
+        f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
+        f"Test Input:\n{format_grid_compact(test_input)}\n\n"
+        "Fix the algorithmic bug cleanly (do NOT hardcode per-example outputs) and output a single ```python``` "
+        "block with the corrected `def transform(grid):`."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Protocol execution engine
 # ---------------------------------------------------------------------------
 
@@ -545,8 +781,11 @@ class ControlledConfig:
     verify_max_tokens: int = 600
     revise_max_tokens: int = 350
     apply_max_tokens: int = 1200
+    code_max_tokens: int = 1100
     max_revisions: int = 1
+    code_max_revisions: int = 2
     max_repairs: int = 1
+    code_timeout_s: float = 2.5
 
 
 @dataclass
@@ -614,11 +853,11 @@ def run_controlled_protocol(
     began = time.perf_counter()
     res = ControlledResult(arm=cfg.arm)
 
-    # Apply residual handoff only for `residual_controlled` when a verified prefix is supplied.
+    # Apply residual handoff only for `residual_controlled` / `residual_code` when a verified prefix is supplied.
     active_pairs = [(np.asarray(i, dtype=int), np.asarray(o, dtype=int)) for i, o in pairs]
     active_test = np.asarray(test_input, dtype=int)
     residual_note: Optional[str] = None
-    if cfg.arm == "residual_controlled" and residual is not None:
+    if cfg.arm in ("residual_controlled", "residual_code") and residual is not None:
         active_pairs = residual.train_pairs
         active_test = residual.test_input
         residual_note = residual.description
@@ -653,6 +892,78 @@ def run_controlled_protocol(
             seconds=round(dt, 2), outcome=f"parsed={grid is not None} inv_ok={res.invariants_ok}",
             reply_excerpt=reply[:400],
         ))
+        res.seconds = round(time.perf_counter() - began, 2)
+        return res
+
+    # ---- Arms E/F: verified Python code synthesis (`code_controlled` / `residual_code`) ----
+    if cfg.arm in ("code_controlled", "residual_code"):
+        contract = format_invariants_contract(active_pairs, active_test, invariants=inv)
+        prompt = build_code_induce_prompt(active_pairs, active_test, contract, residual_note=residual_note)
+        best_grid: Optional[np.ndarray] = None
+        best_acc = -1.0
+        best_exact = False
+        best_inv_ok = False
+        best_inv_notes: List[str] = []
+        last_code = ""
+        last_feedback = ""
+
+        for attempt in range(1 + cfg.code_max_revisions):
+            stage = "code_induce" if attempt == 0 else f"code_revise_{attempt}"
+            cur_prompt = prompt if attempt == 0 else build_code_revise_prompt(
+                active_pairs, active_test, contract, last_code, last_feedback,
+            )
+            reply, dt = call_llm(stage, cur_prompt, cfg.code_max_tokens)
+            code = extract_python_code(reply)
+            if attempt == 0:
+                res.hypothesis = (code or reply).strip()[:1200]
+            else:
+                res.revised_hypothesis = (code or reply).strip()[:1200]
+
+            if not code:
+                last_code = ""
+                last_feedback = "No ```python``` block defining `def transform(grid):` was found."
+                res.trace.append(StepRecord(
+                    stage=stage, prompt_chars=len(cur_prompt), reply_chars=len(reply),
+                    seconds=round(dt, 2), outcome="no_code", reply_excerpt=reply[:400],
+                ))
+                continue
+
+            exec_res = execute_transform_code(code, active_pairs, active_test, timeout_s=cfg.code_timeout_s)
+            last_code = code
+            last_feedback = exec_res.feedback
+            inv_ok = False
+            inv_notes: List[str] = []
+            if exec_res.test_grid is not None:
+                viols = check(inv, active_test, exec_res.test_grid)
+                inv_notes = [v.message for v in viols]
+                inv_ok = not any(v.severity == STRONG for v in viols)
+                if not inv_ok:
+                    last_feedback += "\nTest output invariant warnings: " + "; ".join(inv_notes)
+
+            res.trace.append(StepRecord(
+                stage=stage, prompt_chars=len(cur_prompt), reply_chars=len(reply),
+                seconds=round(dt, 2),
+                outcome=f"ok={exec_res.ok} exact={exec_res.all_exact} acc={exec_res.mean_acc:.3f} inv_ok={inv_ok}",
+                reply_excerpt=exec_res.feedback[:400],
+            ))
+            if exec_res.ok and exec_res.test_grid is not None:
+                score = (int(exec_res.all_exact), int(inv_ok), exec_res.mean_acc)
+                best_score = (int(best_exact), int(best_inv_ok), best_acc)
+                if best_grid is None or score > best_score:
+                    best_grid = exec_res.test_grid
+                    best_acc = exec_res.mean_acc
+                    best_exact = exec_res.all_exact
+                    best_inv_ok = inv_ok
+                    best_inv_notes = inv_notes
+            if exec_res.all_exact and inv_ok:
+                break
+
+        res.grid = best_grid
+        res.parse_mode = "python" if best_grid is not None else None
+        res.train_check_passed = best_exact and best_inv_ok
+        res.train_check_accuracy = round(max(best_acc, 0.0), 4)
+        res.invariants_ok = best_inv_ok
+        res.invariants_notes = best_inv_notes
         res.seconds = round(time.perf_counter() - began, 2)
         return res
 

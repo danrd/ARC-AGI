@@ -34,18 +34,18 @@
 | `modules` | 2 | **2** | 100.0% | 2 |
 | `program` | 2 | **2** | 100.0% | 2 |
 | `rules` | 0 | **0** | — | 0 |
-| `llm` | 0 | **0** | — | 0 |
-| **Oracle union** | 4 | **4** | 100.0% | — |
+| `llm` | 1 | **0** | 0.0% | 0 |
+| **Oracle union** | 5 | **4** | 80.0% | — |
 
 | Rule cost cap | Strategy | Right @1 | Answered | Breakdown (`[right, answered]`) |
 | --- | --- | ---: | ---: | --- |
-| ≤ 2 | `cascade` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ≤ 2 | `agree` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ≤ 3 | `cascade` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ≤ 3 | `agree` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ≤ 4 | `cascade` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ≤ 4 | `agree` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ≤ 5 | `cascade` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ≤ 5 | `agree` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ∞ | `cascade` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
-| ∞ | `agree` | **4** | 4 | `modules`: 2/2, `program`: 2/2 |
+| ≤ 2 | `cascade` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ≤ 2 | `agree` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ≤ 3 | `cascade` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ≤ 3 | `agree` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ≤ 4 | `cascade` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ≤ 4 | `agree` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ≤ 5 | `cascade` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ≤ 5 | `agree` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ∞ | `cascade` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |
+| ∞ | `agree` | **4** | 5 | `modules`: 2/2, `program`: 2/2, `llm`: 0/1 |

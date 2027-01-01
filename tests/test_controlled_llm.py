@@ -273,3 +273,32 @@ def test_controlled_llm_eval_script_resume_and_kaggle_jobs(tmp_path):
     report = ev.summarise_report(rows1)
     assert "`baseline_1pass`" in report and "`induce_apply`" in report
 
+
+def test_code_controlled_sandbox_safety_and_revision_loop():
+    from orchestration.controlled_llm import execute_transform_code
+
+    p1 = (np.array([[0, 1], [0, 0]]), np.array([[0, 2], [0, 0]]))
+    p2 = (np.array([[1, 0], [1, 0]]), np.array([[2, 0], [2, 0]]))
+    te_in = np.array([[0, 1], [1, 0]])
+    te_out = np.array([[0, 2], [2, 0]])
+
+    # 1. Disallowed import rejected by AST check
+    bad = execute_transform_code("import os\ndef transform(g): return g", [p1, p2], te_in)
+    assert not bad.ok and "Disallowed import" in (bad.error or "")
+
+    # 2. Infinite loop stopped cleanly by subprocess timeout
+    hung = execute_transform_code("def transform(g):\n while True: pass", [p1], te_in, timeout_s=0.4)
+    assert not hung.ok and hung.error == "TimeoutExpired"
+
+    # 3. code_controlled revises buggy attempt 0 using deterministic diff and passes on attempt 1
+    replies = iter([
+        "```python\ndef transform(grid):\n    return np.where(grid == 1, 3, grid)\n```",
+        "```python\ndef transform(grid):\n    return np.where(grid == 1, 2, grid)\n```",
+    ])
+    res = run_controlled_protocol(
+        [p1, p2], te_in, ask_fn=lambda p, mt: next(replies),
+        config=ControlledConfig(arm="code_controlled", code_max_revisions=2),
+    )
+    assert res.train_check_passed and res.invariants_ok and res.calls == 2
+    assert res.grid is not None and np.array_equal(res.grid, te_out)
+

@@ -1,0 +1,176 @@
+{
+ "dataset": "ARC",
+ "split": "evaluation",
+ "panel_size": 400,
+ "seconds": 2.0,
+ "search": "two_phase",
+ "cold_summary": {
+  "n": 400,
+  "solved": 29,
+  "general_ok": 27,
+  "ok1": 27,
+  "precision": 1.0,
+  "mean_close": 0.4238,
+  "total_cpu_s": 700.23,
+  "median_solved_s": 0.125
+ },
+ "online_summaries": [
+  {
+   "n": 400,
+   "solved": 30,
+   "general_ok": 27,
+   "ok1": 26,
+   "precision": 0.963,
+   "mean_close": 0.4353,
+   "total_cpu_s": 695.9,
+   "median_solved_s": 0.054,
+   "order_seed": 0,
+   "gained": [],
+   "lost": [
+    "32e9702f"
+   ],
+   "grid_macros": 0,
+   "program_macros": 6,
+   "median_speedup_solved": 1.31
+  },
+  {
+   "n": 400,
+   "solved": 29,
+   "general_ok": 26,
+   "ok1": 26,
+   "precision": 1.0,
+   "mean_close": 0.4353,
+   "total_cpu_s": 694.21,
+   "median_solved_s": 0.062,
+   "order_seed": 1,
+   "gained": [],
+   "lost": [
+    "32e9702f"
+   ],
+   "grid_macros": 0,
+   "program_macros": 5,
+   "median_speedup_solved": 1.395
+  }
+ ],
+ "transfer": null,
+ "sample_bank": {
+  "grid_macros": [],
+  "program_macros": [
+   {
+    "steps": [
+     [
+      "color_inner_part",
+      "1",
+      "all",
+      null
+     ],
+     [
+      "color_inner_part",
+      "2",
+      "fills_its_box",
+      null
+     ],
+     [
+      "stroke_inside",
+      "2",
+      "fills_its_box",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 3.95
+   },
+   {
+    "steps": [
+     [
+      "color_inversion",
+      "0",
+      "all",
+      null
+     ],
+     [
+      "color_inner_part",
+      "1",
+      "all",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 2.15
+   },
+   {
+    "steps": [
+     [
+      "erase",
+      "3",
+      "touching_edge",
+      null
+     ],
+     [
+      "symmetric_restoration",
+      "3",
+      "all",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 2.25
+   },
+   {
+    "steps": [
+     [
+      "recolor",
+      "regions",
+      "largest",
+      null
+     ],
+     [
+      "recolor",
+      "regions",
+      "smallest",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 3.5
+   },
+   {
+    "steps": [
+     [
+      "stroke_cross",
+      "1",
+      "all",
+      null
+     ],
+     [
+      "color_inner_holes",
+      "0",
+      "all",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 2.3
+   },
+   {
+    "steps": [
+     [
+      "stroke_down_right",
+      "1",
+      "all",
+      null
+     ],
+     [
+      "stroke_up_left",
+      "1",
+      "all",
+      null
+     ]
+    ],
+    "hits": 1,
+    "mean_mdl": 2.8
+   }
+  ]
+ },
+ "wall_seconds": 827.8
+}

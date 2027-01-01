@@ -217,7 +217,7 @@ def evaluate_arms(
             if hours is not None and clock() - started > hours * 3600:
                 break
             residual = None
-            if arm == "residual_controlled" and residual_fn is not None:
+            if arm in ("residual_controlled", "residual_code") and residual_fn is not None:
                 with res_lock:
                     has_it = task_id in residual_cache
                 if not has_it:
@@ -257,8 +257,9 @@ def evaluate_arms(
                 "prompt_chars": res.total_prompt_chars,
                 "reply_chars": res.total_reply_chars,
                 "seconds": res.seconds,
-                "hypothesis": res.hypothesis[:600],
-                "revised_hypothesis": (res.revised_hypothesis or "")[:600],
+                "hypothesis": res.hypothesis[:4000],
+                "revised_hypothesis": (res.revised_hypothesis or "")[:4000],
+                "pred": res.grid.tolist() if (res.train_check_passed and res.grid is not None) else None,
                 "trace": [dataclasses.asdict(step) for step in res.trace],
             }
             local_rows.append(row)
@@ -356,7 +357,7 @@ def main() -> int:
 
     task_ids, tags = load_task_list(args.dataset, args.split, args.tasks_file, args.limit, args.shard, args.shards)
     residual_fn = (build_residual_fn(args.prior, args.rl_seconds, zero_shot_prior=args.zero_shot_prior)
-                   if "residual_controlled" in args.arms else None)
+                   if any(a in ("residual_controlled", "residual_code") for a in args.arms) else None)
 
     module = None
     if args.base_url:

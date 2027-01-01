@@ -90,6 +90,11 @@ class MacroBank:
         ranked = sorted(self.grid_macros.values(), key=lambda m: (-m.hits, m.mean_cost, m.name))
         return [m.name for m in ranked[:limit]]
 
+    def top_program_macros(self, limit: int = 12) -> List[ProgramMacro]:
+        """Most frequently verified colour-abstracted multi-step templates, highest hit count first."""
+        ranked = sorted(self.program_macros.values(), key=lambda m: (-m.hits, m.mean_mdl, m.key))
+        return ranked[:limit]
+
     def family_boosts(self, strength: float = 0.35) -> Dict[str, float]:
         """Multiplicative search-priority boosts (`>= 1.0`) per action family from verified templates."""
         counts: Dict[str, int] = {}

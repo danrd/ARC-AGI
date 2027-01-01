@@ -32,11 +32,11 @@ import itertools
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from rl.program_env import ProgramEnv
+from rl.program_env import Action, ProgramEnv
 from rl.program_search import (
     Found,
     action_mdl,
@@ -452,6 +452,83 @@ def promote_shape_solution(bank: MacroBank, result: ShapeFound) -> bool:
     return promoted
 
 
+def _parse_level(level_str: str) -> Union[int, str]:
+    try:
+        return int(level_str)
+    except ValueError:
+        return level_str
+
+
+def _probe_program_macros(
+    env: ProgramEnv,
+    bank: MacroBank,
+    prior_fn=None,
+    max_macros: int = 12,
+    top_names_per_step: int = 2,
+    max_seconds: float = 0.15,
+) -> Optional[Found]:
+    """Execute top colour-abstracted multi-step templates from `bank.program_macros`
+    as atomic macro chunks by instantiating each step's family with the highest-prior
+    colours/directions on the current position. Returns a `Found` immediately if any
+    chunk solves all training pairs."""
+    macros = bank.top_program_macros(limit=max_macros)
+    if not macros:
+        return None
+    t0 = time.process_time()
+    deadline = t0 + max_seconds
+    by_family: Dict[str, List[str]] = {}
+    for name in env.names:
+        by_family.setdefault(family_of(name), []).append(name)
+    start = env.start()
+    steps_used = 0
+
+    for macro in macros:
+        if time.process_time() >= deadline:
+            break
+        if len(macro.steps) > env.max_steps:
+            continue
+        # Beam of partial macro executions: [(path, position)]
+        frontier = [([], start)]
+        for fam, lv_s, first, second in macro.steps:
+            if time.process_time() >= deadline or not frontier:
+                break
+            candidates = by_family.get(fam)
+            if not candidates:
+                frontier = []
+                break
+            lv = _parse_level(lv_s)
+            if lv not in env.levels:
+                frontier = []
+                break
+            nxt_frontier = []
+            for path, pos in frontier[:4]:
+                if time.process_time() >= deadline:
+                    break
+                if prior_fn is not None and len(candidates) > top_names_per_step:
+                    prior = prior_fn(env, pos)
+                    ranked = sorted(candidates, key=lambda n: -prior.name_prior(n))[:top_names_per_step]
+                else:
+                    ranked = candidates[:top_names_per_step]
+                for concrete_name in ranked:
+                    act = Action(concrete_name, lv, first, second if env.takes_two(concrete_name) else None)
+                    steps_used += 1
+                    after = env.apply(pos, act)
+                    if after is None:
+                        continue
+                    new_path = [*path, (pos, act)]
+                    if env.solved(after):
+                        return Found(
+                            solved=True,
+                            path=simplify_program(env, new_path),
+                            closeness=1.0,
+                            steps=steps_used,
+                            seconds=time.process_time() - t0,
+                        )
+                    nxt_frontier.append((new_path, after))
+            frontier = nxt_frontier
+    return None
+
+
 def search_shape_program(
     pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
     test_inputs: Sequence[np.ndarray] = (),
@@ -490,6 +567,10 @@ def search_shape_program(
         active_prior_fn = lambda e, p: task_diff_prior(e, p, bank=bank)  # noqa: E731
 
     def run_env(env: ProgramEnv, budget_s: float) -> Found:
+        if bank is not None and bank.program_macros:
+            macro_hit = _probe_program_macros(env, bank, prior_fn=active_prior_fn, max_seconds=min(0.15, budget_s * 0.15))
+            if macro_hit is not None and macro_hit.solved:
+                return macro_hit
         if search_kind == "progressive":
             f = progressive_beam_search(env, seconds=budget_s, rng=rng, prior_fn=active_prior_fn)
         elif search_kind == "best_first":

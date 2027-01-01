@@ -53,6 +53,7 @@ ARMS: Tuple[str, ...] = (
     "code_controlled",
     "residual_code",
     "perception_code",
+    "contrastive_code",
 )
 
 AskFn = Callable[[str, int], str]
@@ -878,6 +879,32 @@ def build_code_revise_prompt(
     )
 
 
+def build_code_contrastive_prompt(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+    contract: str,
+    perception_note: str,
+    failed_code: str,
+    exec_feedback: str,
+    mean_acc: float,
+) -> str:
+    return (
+        f"Your first hypothesis only reached {mean_acc * 100:.1f}% accuracy on the training examples "
+        "and is likely the WRONG conceptual rule. Do NOT patch or tweak the previous code — abandon that "
+        "idea and propose a FUNDAMENTALLY DIFFERENT, clean general Python `def transform(grid):` grounded "
+        "in the Core Knowledge object perception below.\n\n"
+        f"Failed approach summary (do NOT repeat):\n```python\n{failed_code[:1200]}\n```\n"
+        f"Why it failed:\n{exec_feedback[:800]}\n\n"
+        f"Verified facts across all examples:\n{contract}\n\n"
+        f"Core Knowledge object perception:\n{perception_note}\n\n"
+        f"{_CODE_HELPERS_SPEC}\n\n"
+        f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
+        f"Test Input:\n{format_grid_compact(test_input)}\n\n"
+        "First state your NEW, different rule in 2 short lines, then output a single ```python``` block "
+        "defining `def transform(grid):`."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Protocol execution engine
 # ---------------------------------------------------------------------------
@@ -968,7 +995,7 @@ def run_controlled_protocol(
     active_pairs = [(np.asarray(i, dtype=int), np.asarray(o, dtype=int)) for i, o in pairs]
     active_test = np.asarray(test_input, dtype=int)
     residual_note: Optional[str] = None
-    if cfg.arm in ("residual_controlled", "residual_code", "perception_code") and residual is not None:
+    if cfg.arm in ("residual_controlled", "residual_code", "perception_code", "contrastive_code") and residual is not None:
         active_pairs = residual.train_pairs
         active_test = residual.test_input
         residual_note = residual.description
@@ -1006,29 +1033,48 @@ def run_controlled_protocol(
         res.seconds = round(time.perf_counter() - began, 2)
         return res
 
-    # ---- Arms E/F/G: verified Python code synthesis (`code_controlled` / `residual_code` / `perception_code`) ----
-    if cfg.arm in ("code_controlled", "residual_code", "perception_code"):
+    # ---- Arms E/F/G/H: verified Python code synthesis (`code_controlled`/`residual_code`/`perception_code`/`contrastive_code`) ----
+    if cfg.arm in ("code_controlled", "residual_code", "perception_code", "contrastive_code"):
         contract = format_invariants_contract(active_pairs, active_test, invariants=inv)
         perception_note = (
-            format_object_perception(active_pairs, active_test) if cfg.arm == "perception_code" else None
+            format_object_perception(active_pairs, active_test)
+            if cfg.arm in ("perception_code", "contrastive_code")
+            else None
         )
         prompt = build_code_induce_prompt(
             active_pairs, active_test, contract,
-            residual_note=residual_note, perception_note=perception_note,
+            residual_note=residual_note,
+            perception_note=perception_note if cfg.arm == "perception_code" else None,
         )
         best_grid: Optional[np.ndarray] = None
         best_acc = -1.0
         best_exact = False
         best_inv_ok = False
         best_inv_notes: List[str] = []
+        best_code = ""
+        best_feedback = ""
         last_code = ""
         last_feedback = ""
+        last_acc = 0.0
 
         for attempt in range(1 + cfg.code_max_revisions):
-            stage = "code_induce" if attempt == 0 else f"code_revise_{attempt}"
-            cur_prompt = prompt if attempt == 0 else build_code_revise_prompt(
-                active_pairs, active_test, contract, last_code, last_feedback,
-            )
+            if attempt == 0:
+                stage = "code_induce"
+                cur_prompt = prompt
+            elif cfg.arm == "contrastive_code" and attempt == 1 and last_acc < 0.85:
+                stage = "code_contrastive_1"
+                cur_prompt = build_code_contrastive_prompt(
+                    active_pairs, active_test, contract, perception_note or "",
+                    last_code, last_feedback, last_acc,
+                )
+            else:
+                stage = f"code_revise_{attempt}"
+                # For contrastive_code attempt >= 2, debug whichever branch scored highest
+                rev_code = best_code if (cfg.arm == "contrastive_code" and best_code) else last_code
+                rev_fb = best_feedback if (cfg.arm == "contrastive_code" and best_code) else last_feedback
+                cur_prompt = build_code_revise_prompt(
+                    active_pairs, active_test, contract, rev_code, rev_fb,
+                )
             reply, dt = call_llm(stage, cur_prompt, cfg.code_max_tokens)
             code = extract_python_code(reply)
             if attempt == 0:
@@ -1039,6 +1085,7 @@ def run_controlled_protocol(
             if not code:
                 last_code = ""
                 last_feedback = "No ```python``` block defining `def transform(grid):` was found."
+                last_acc = 0.0
                 res.trace.append(StepRecord(
                     stage=stage, prompt_chars=len(cur_prompt), reply_chars=len(reply),
                     seconds=round(dt, 2), outcome="no_code", reply_excerpt=reply[:400],
@@ -1048,6 +1095,7 @@ def run_controlled_protocol(
             exec_res = execute_transform_code(code, active_pairs, active_test, timeout_s=cfg.code_timeout_s)
             last_code = code
             last_feedback = exec_res.feedback
+            last_acc = exec_res.mean_acc if exec_res.ok else 0.0
             inv_ok = False
             inv_notes: List[str] = []
             if exec_res.test_grid is not None:
@@ -1072,6 +1120,8 @@ def run_controlled_protocol(
                     best_exact = exec_res.all_exact
                     best_inv_ok = inv_ok
                     best_inv_notes = inv_notes
+                    best_code = code
+                    best_feedback = last_feedback
             if exec_res.all_exact and inv_ok:
                 break
 

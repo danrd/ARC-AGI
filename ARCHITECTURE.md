@@ -290,19 +290,19 @@ Around that rule there are options, each off by default and each leaving the rul
 graph TD
   data["data (9)"]
   orchestration["orchestration (24)"]
-  rl["rl (28)"]
+  rl["rl (29)"]
   scripts["scripts (34)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (19)"]
-  tests["tests (116)"]
+  tests["tests (117)"]
   utils["utils (3)"]
-  tests -->|147| rl
+  tests -->|149| rl
   tests -->|52| symbolic
   tests -->|48| subsymbolic
   tests -->|46| orchestration
   scripts -->|37| rl
   orchestration -->|33| subsymbolic
-  rl -->|30| symbolic
+  rl -->|32| symbolic
   tests -->|24| data
   scripts -->|16| data
   tests -->|16| scripts
@@ -364,6 +364,7 @@ graph TD
 | `rl.arc_transformators` | 6 |
 | `rl.arc_world` | 5 |
 | `rl.callbacks` | 3 |
+| `rl.cellular_rl` | 2 |
 | `rl.coordinate_search` | 4 |
 | `rl.copies` | 4 |
 | `rl.evaluation` | 5 |
@@ -377,7 +378,7 @@ graph TD
 | `rl.program_search` | 17 |
 | `rl.reactive_policy` | 2 |
 | `rl.rl_job` | 7 |
-| `rl.rl_module` | 8 |
+| `rl.rl_module` | 9 |
 | `rl.search_hints` | 20 |
 | `rl.shape_programs` | 9 |
 | `rl.strokes` | 5 |
@@ -433,12 +434,12 @@ graph TD
 | `subsymbolic.subsymbolic_module` | 8 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
-| `symbolic.cell_features` | 8 |
+| `symbolic.cell_features` | 9 |
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 4 |
 | `symbolic.invariants` | 6 |
-| `symbolic.macro_bank` | 4 |
+| `symbolic.macro_bank` | 5 |
 | `symbolic.object_transitions` | 4 |
 | `symbolic.objects_analysis` | 21 |
 | `symbolic.patterns` | 6 |
@@ -459,7 +460,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (30):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (32):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

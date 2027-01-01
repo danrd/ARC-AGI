@@ -116,8 +116,10 @@ class ProgramRLModule:
     def __init__(self, seconds: float = 15.0, max_steps: int = 4, search_kind: str = "two_phase",
                  prior_path: Optional[Path] = None, seed: int = 0,
                  temperature: float = 1.2, floor: float = 0.05,
-                 enable_reactive: bool = True, enable_residual_rules: bool = True,
-                 reactive_min_loo: float = 0.75, residual_min_loo: float = 0.75):
+                 enable_reactive: bool = True, enable_cellular: bool = True,
+                 enable_residual_rules: bool = True,
+                 reactive_min_loo: float = 0.75, residual_min_loo: float = 0.75,
+                 bank=None):
         self.seconds = seconds
         self.max_steps = max_steps
         self.search_kind = search_kind
@@ -126,9 +128,11 @@ class ProgramRLModule:
         self.temperature = temperature
         self.floor = floor
         self.enable_reactive = enable_reactive
+        self.enable_cellular = enable_cellular
         self.enable_residual_rules = enable_residual_rules
         self.reactive_min_loo = reactive_min_loo
         self.residual_min_loo = residual_min_loo
+        self.bank = bank
         self._prior = None
 
     def _load_prior(self):
@@ -157,6 +161,7 @@ class ProgramRLModule:
         found = search_shape_program(
             pairs, test_inputs=[test_inp], seconds=self.seconds, max_steps=self.max_steps,
             search_kind=self.search_kind, rng=np.random.default_rng(self.seed), prior_fn=prior_fn,
+            bank=self.bank,
         )
         guesses = shape_answers(found, test_inp) if found.solved else []
         grid = guesses[0] if guesses else None
@@ -197,6 +202,7 @@ class ProgramRLModule:
                 pairs, test_inp,
                 seconds=min(3.5, max(1.0, self.seconds * 0.25)),
                 min_loo_rate=self.reactive_min_loo,
+                bank=self.bank,
             )
             if react.verified and react.test_grid is not None:
                 return {
@@ -215,6 +221,34 @@ class ProgramRLModule:
                         "n_answers": 1,
                         "steps": react.test_steps,
                         "seconds": round(found.seconds + react.seconds, 3),
+                        "closeness": 1.0,
+                    },
+                }
+
+        # Stage 2b: Zero-training iterative local cellular RL (fixed-point propagation, LOO-gated)
+        if self.enable_cellular and all(i.shape == o.shape for i, o in pairs):
+            from rl.cellular_rl import solve_cellular_policy
+
+            cell = solve_cellular_policy(
+                pairs, test_inp,
+                seconds=min(1.5, max(0.5, self.seconds * 0.15)),
+                min_loo_rate=self.reactive_min_loo,
+            )
+            if cell.verified and cell.test_grid is not None:
+                return {
+                    "solution": cell.test_grid,
+                    "rl_verified": True,
+                    "module_results": {
+                        "source": "program",
+                        "stage": "cellular_policy",
+                        "solved": True,
+                        "general_ok": True,
+                        "mdl": cell.mdl,
+                        "loo_rate": cell.loo_rate,
+                        "program": cell.program,
+                        "n_answers": 1,
+                        "steps": cell.test_steps,
+                        "seconds": round(found.seconds + cell.seconds, 3),
                         "closeness": 1.0,
                     },
                 }

@@ -185,3 +185,14 @@ def test_object_transitions_detect_shift_copy_turn_and_contextual_recolor():
     sf = search_shape_program([(m_in, m_out)], test_inputs=[m_in], seconds=1.0, max_steps=2, bank=bank2)
     assert sf.solved and sf.steps <= 12
 
+    # 6. Stage-2 reactive MacroBank promotion, colour-abstraction, and serialization round-trip.
+    bank3 = MacroBank()
+    assert bank3.record_reactive_macro(
+        ["recolor_8", "contour_2", "fillholes_6"], ["has_hole", "col==2"], mdl=3.5, loo_rate=1.0,
+    )
+    assert bank3.reactive_action_boosts()["recolor"] > 1.0
+    assert "has_hole" in bank3.reactive_predicate_discounts()
+    assert "col==" not in bank3.reactive_predicate_discounts()
+    restored = MacroBank.from_dict(bank3.to_dict())
+    assert len(restored.reactive_macros) == 1
+

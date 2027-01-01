@@ -35,6 +35,7 @@ from rl.program_env import Action, ProgramEnv
 from symbolic import rule_search
 from symbolic.cell_features import background as background_of
 from symbolic.grid_transforms import transformed
+from symbolic.macro_bank import MacroBank, abstract_reactive_action
 from symbolic.object_transitions import analyze_object_transitions
 from symbolic.selectors import Piece, pieces_of
 
@@ -586,6 +587,17 @@ class StepRecord:
     action_idx: int
 
 
+def _centroid_tiebreak(cur: np.ndarray, target: np.ndarray, bg: int) -> float:
+    """Fast normalized L1 displacement between foreground mass centers of `cur` and `target`.
+    Breaks zero-gradient Hamming plateaus during multi-step object `shift_*` trajectories."""
+    cr, cc = np.nonzero(cur != bg)
+    tr, tc = np.nonzero(target != bg)
+    if cr.size == 0 or tr.size == 0:
+        return 0.0
+    h, w = cur.shape
+    return (abs(float(cr.mean()) - float(tr.mean())) + abs(float(cc.mean()) - float(tc.mean()))) / float(h + w)
+
+
 def search_pair_trajectory(
     inp: np.ndarray,
     target: np.ndarray,
@@ -600,6 +612,7 @@ def search_pair_trajectory(
         return []
     bg = background_of(inp)
     init_diff = max(int((inp != target).sum()), 1)
+    has_shift = any(a.startswith("shift_") for a in actions)
     deadline = time.time() + timeout_s
 
     counter = 0
@@ -632,7 +645,8 @@ def search_pair_trajectory(
                 if nd >= 3 and nxt_diff > cur_diff + max(4, init_diff // 4):
                     continue
                 best_depth[key] = nd
-                f_val = (nxt_diff / init_diff) + 0.03 * nd
+                centroid_pen = 0.15 * _centroid_tiebreak(nxt, target, bg) if has_shift else 0.0
+                f_val = (nxt_diff / init_diff) + centroid_pen + 0.03 * nd
                 counter += 1
                 heapq.heappush(heap, (f_val, counter, nd, nxt, (*traj, StepRecord(cur, p_idx, a_idx))))
     return None
@@ -1004,6 +1018,7 @@ def induce_predicate_for_action(
     pos_feats: Sequence[Dict[str, bool]],
     neg_feats: Sequence[Dict[str, bool]],
     max_clauses: int = 2,
+    pred_discounts: Optional[Dict[str, float]] = None,
 ) -> List[Tuple[Tuple[Tuple[str, bool], ...], ...]]:
     """Find minimal-MDL predicates matching ALL `pos_feats` and ZERO `neg_feats`."""
     n_pos = len(pos_feats)
@@ -1019,6 +1034,7 @@ def induce_predicate_for_action(
     seen_masks = set()
     full_neg = (1 << n_neg) - 1
     for name in all_keys:
+        disc = pred_discounts.get(name, 0.0) if pred_discounts else 0.0
         for val in (True, False):
             pm = 0
             for i, d in enumerate(pos_feats):
@@ -1036,7 +1052,7 @@ def induce_predicate_for_action(
             if key in seen_masks:
                 continue
             seen_masks.add(key)
-            lits.append(((name, val), pm, nm, _lit_cost((name, val))))
+            lits.append(((name, val), pm, nm, _lit_cost((name, val)) - disc))
 
     lits.sort(key=lambda x: x[3])
     found: List[Tuple[float, Tuple[Tuple[Tuple[str, bool], ...], ...]]] = []
@@ -1162,6 +1178,7 @@ def induce_reactive_program(
     level: int,
     actions: Sequence[str],
     max_steps: int = 24,
+    pred_discounts: Optional[Dict[str, float]] = None,
 ) -> Optional[List[ReactiveRule]]:
     """Induce a minimal-MDL closed-loop ReactiveRule list from per-pair trajectories
     and verify 100% closed-loop reproduction on all `trajs`."""
@@ -1227,9 +1244,13 @@ def induce_reactive_program(
     cands_per_a: List[List[ReactiveRule]] = []
     for a_idx in used_action_idxs:
         a_name = actions[a_idx]
-        clauses_list = list(induce_predicate_for_action(pos_by_a[a_idx], neg_by_a[a_idx]))
+        clauses_list = list(induce_predicate_for_action(
+            pos_by_a[a_idx], neg_by_a[a_idx], pred_discounts=pred_discounts,
+        ))
         if a_idx == erase_idx and non_erase_idxs:
-            for cl in induce_predicate_for_action(pos_by_a[a_idx], cascade_neg_erase):
+            for cl in induce_predicate_for_action(
+                pos_by_a[a_idx], cascade_neg_erase, pred_discounts=pred_discounts,
+            ):
                 if cl not in clauses_list:
                     clauses_list.append(cl)
         if not clauses_list:
@@ -1292,6 +1313,7 @@ def solve_reactive_policy(
     seconds: float = 2.5,
     max_pair_steps: int = 16,
     min_loo_rate: float = 0.75,
+    bank: Optional[MacroBank] = None,
 ) -> ReactiveFound:
     """Full Stage 1 -> 2 -> 3 zero-training reactive object policy solver.
 
@@ -1347,6 +1369,19 @@ def solve_reactive_policy(
         if spatial_pass not in action_passes:
             action_passes.append(spatial_pass)
 
+    # Online Stage-2 MacroBank guidance: prioritize previously verified action families
+    # and apply gentle MDL discount to verified structural predicates.
+    act_boosts = bank.reactive_action_boosts() if (bank is not None and bank.reactive_macros) else {}
+    pred_discounts = bank.reactive_predicate_discounts() if (bank is not None and bank.reactive_macros) else None
+    if act_boosts:
+        action_passes = [
+            [a for _, a in sorted(
+                enumerate(pa),
+                key=lambda item: (-act_boosts.get(abstract_reactive_action(item[1]), 1.0), item[0]),
+            )]
+            for pa in action_passes
+        ]
+
     for pass_actions in action_passes:
         for level in levels:
             if time.time() >= deadline:
@@ -1368,7 +1403,9 @@ def solve_reactive_policy(
 
             lengths = [len(t[2]) for t in trajs]
             max_roll = max(max(lengths) + 6, 16)
-            prog = induce_reactive_program(trajs, level, pass_actions, max_steps=max_roll)
+            prog = induce_reactive_program(
+                trajs, level, pass_actions, max_steps=max_roll, pred_discounts=pred_discounts,
+            )
             if prog is None:
                 continue
 
@@ -1380,7 +1417,9 @@ def solve_reactive_policy(
                     if time.time() >= deadline + 0.5:
                         break
                     sub_trajs = trajs[:k] + trajs[k + 1:]
-                    sub_prog = induce_reactive_program(sub_trajs, level, pass_actions, max_steps=max_roll)
+                    sub_prog = induce_reactive_program(
+                        sub_trajs, level, pass_actions, max_steps=max_roll, pred_discounts=pred_discounts,
+                    )
                     if sub_prog is None:
                         continue
                     held_inp, held_out, _ = trajs[k]
@@ -1407,6 +1446,10 @@ def solve_reactive_policy(
                 seconds=time.time() - t0,
             )
             if verified:
+                if bank is not None:
+                    used_acts = [r.action for r in prog]
+                    used_preds = [name for r in prog for cl in r.clauses for name, _ in cl]
+                    bank.record_reactive_macro(used_acts, used_preds, mdl=res.mdl, loo_rate=loo_rate)
                 return res
             if best_unverified is None or res.loo_rate > best_unverified.loo_rate:
                 best_unverified = res

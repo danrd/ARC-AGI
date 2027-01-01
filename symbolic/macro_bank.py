@@ -44,11 +44,41 @@ class ProgramMacro:
         )
 
 
+def abstract_reactive_action(action: str) -> str:
+    """Strip colour digits from direct Stage-2 reactive actions (`recolor_5` -> `recolor`)."""
+    for prefix in ("recolor_", "fillholes_", "contour_"):
+        if action.startswith(prefix) and action[len(prefix):].isdigit():
+            return prefix[:-1]
+    return action
+
+
+def abstract_reactive_predicate(pred: str) -> str:
+    """Strip colour digits from Stage-2 predicates (`col==5` -> `col==`)."""
+    for prefix in ("col==", "touch_col==", "near_col=="):
+        if pred.startswith(prefix):
+            return prefix
+    return pred
+
+
+@dataclass
+class ReactiveMacro:
+    """One verified colour-abstracted Stage-2 reactive policy schema."""
+    actions: Tuple[str, ...]
+    predicates: Tuple[str, ...]
+    hits: int = 1
+    mean_mdl: float = 0.0
+
+    @property
+    def key(self) -> str:
+        return f"actions={','.join(self.actions)}|preds={','.join(self.predicates)}"
+
+
 @dataclass
 class MacroBank:
     """Serializable, gradient-free library of verified cross-task compositions."""
     grid_macros: Dict[str, GridMacro] = field(default_factory=dict)
     program_macros: Dict[str, ProgramMacro] = field(default_factory=dict)
+    reactive_macros: Dict[str, ReactiveMacro] = field(default_factory=dict)
 
     def record_grid_macro(self, transform_name: str, cost: float, loo_rate: float = 1.0) -> bool:
         """Promote a verified composite whole-grid transform (`"a->b"`) into the bank."""
@@ -103,6 +133,46 @@ class MacroBank:
                 counts[fam] = counts.get(fam, 0) + macro.hits
         return {fam: 1.0 + strength * math.log1p(cnt) for fam, cnt in counts.items()}
 
+    def record_reactive_macro(
+        self,
+        actions: Sequence[str],
+        predicates: Sequence[str],
+        mdl: float,
+        loo_rate: float = 1.0,
+    ) -> bool:
+        """Promote a verified colour-abstracted Stage-2 reactive schema (`loo_rate >= 0.75`)."""
+        if loo_rate < 0.75 - 1e-9 or not actions:
+            return False
+        abs_acts = tuple(dict.fromkeys(abstract_reactive_action(a) for a in actions))
+        abs_preds = tuple(sorted({abstract_reactive_predicate(p) for p in predicates}))
+        macro = ReactiveMacro(actions=abs_acts, predicates=abs_preds, hits=1, mean_mdl=round(mdl, 4))
+        prev = self.reactive_macros.get(macro.key)
+        if prev is None:
+            self.reactive_macros[macro.key] = macro
+        else:
+            n = prev.hits + 1
+            prev.mean_mdl = round((prev.mean_mdl * prev.hits + mdl) / n, 4)
+            prev.hits = n
+        return True
+
+    def reactive_action_boosts(self, strength: float = 0.25) -> Dict[str, float]:
+        """Priority boosts per abstracted Stage-2 reactive action family."""
+        counts: Dict[str, int] = {}
+        for macro in self.reactive_macros.values():
+            for fam in macro.actions:
+                counts[fam] = counts.get(fam, 0) + macro.hits
+        return {fam: 1.0 + strength * math.log1p(cnt) for fam, cnt in counts.items()}
+
+    def reactive_predicate_discounts(self, max_discount: float = 0.12) -> Dict[str, float]:
+        """Gentle MDL cost discounts for structural Stage-2 predicates verified on prior tasks."""
+        counts: Dict[str, int] = {}
+        for macro in self.reactive_macros.values():
+            for pred in macro.predicates:
+                if pred.endswith("=="):
+                    continue  # never bias colour-specific predicates across tasks
+                counts[pred] = counts.get(pred, 0) + macro.hits
+        return {pred: min(max_discount, 0.05 * math.log1p(cnt)) for pred, cnt in counts.items()}
+
     def to_dict(self) -> Dict[str, object]:
         return {
             "grid_macros": [
@@ -112,6 +182,10 @@ class MacroBank:
             "program_macros": [
                 {"steps": [list(s) for s in m.steps], "hits": m.hits, "mean_mdl": m.mean_mdl}
                 for m in sorted(self.program_macros.values(), key=lambda x: (-x.hits, x.key))
+            ],
+            "reactive_macros": [
+                {"actions": list(m.actions), "predicates": list(m.predicates), "hits": m.hits, "mean_mdl": m.mean_mdl}
+                for m in sorted(self.reactive_macros.values(), key=lambda x: (-x.hits, x.key))
             ],
         }
 
@@ -128,6 +202,14 @@ class MacroBank:
             pm = ProgramMacro(steps=steps, hits=int(row.get("hits", 1)),
                               mean_mdl=float(row.get("mean_mdl", 0.0)))
             bank.program_macros[pm.key] = pm
+        for row in payload.get("reactive_macros", ()) or ():
+            rm = ReactiveMacro(
+                actions=tuple(str(a) for a in row.get("actions", ())),
+                predicates=tuple(str(p) for p in row.get("predicates", ())),
+                hits=int(row.get("hits", 1)),
+                mean_mdl=float(row.get("mean_mdl", 0.0)),
+            )
+            bank.reactive_macros[rm.key] = rm
         return bank
 
     def save(self, path: Path) -> None:

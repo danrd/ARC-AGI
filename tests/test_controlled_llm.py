@@ -344,3 +344,22 @@ def test_perception_code_injects_object_transitions():
     assert res.train_check_passed and res.grid is not None and np.array_equal(res.grid, out)
     assert "Core Knowledge object perception:" in seen_prompts[0]
 
+    # contrastive_code switches to contrastive perception prompt when attempt 0 scores < 85%
+    c_prompts = []
+    c_replies = iter([
+        "```python\ndef transform(grid):\n    return np.full_like(grid, 9)\n```",  # low acc (<85%)
+        "```python\ndef transform(grid):\n    return np.where(grid == 2, 5, grid)\n```",
+    ])
+
+    def stub_contrastive(prompt: str, max_tokens: int) -> str:
+        c_prompts.append(prompt)
+        return next(c_replies)
+
+    cres = run_controlled_protocol(
+        [(inp, out)], inp, ask_fn=stub_contrastive,
+        config=ControlledConfig(arm="contrastive_code"),
+    )
+    assert cres.train_check_passed and cres.calls == 2
+    assert cres.trace[1].stage == "code_contrastive_1"
+    assert "FUNDAMENTALLY DIFFERENT" in c_prompts[1] and "Core Knowledge object perception:" in c_prompts[1]
+

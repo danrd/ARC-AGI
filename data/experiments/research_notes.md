@@ -540,19 +540,54 @@ Forensic replay of all v1 errors exposed 5 mechanical bugs/frictions:
   - Combined `code_rl_complete` + `ir_bidirectional` on ARC-1 v2 reaches
     **`10 / 10` (`100%`)** verified (`ir_bidirectional` adds `32e9702f` via RL→LLM).
 
+### 9.4 Full 120-Task ARC-2 `ir_bidirectional` Sweep & Input-Aware Object RL
+
+We extended `orig_inputs`/`orig_test` (`restore_orig` + `changed_from_orig`,
+`orig_all_bg`, `orig_has_fg`, `orig_col==c`) to object-level `rl/reactive_policy.py`
+under strict LOO verification (zero false positives on 45 high-acc ARC-2 `code_controlled`
+drafts) and ran frugal 2-call **`ir_bidirectional`** (`Gemma 4 31B fp8`,
+`reasoning=False`, `--max-revisions 1`, `--zero-shot-prior`, pure-return `CORE_IR_SPEC`)
+across **all 120 ARC-2 evaluation tasks** (`data/experiments/runs/shared_ir_arc2_full120.jsonl`):
+
+| Method (`ARC-2 evaluation`, `N = 120`) | Parsed | Shape OK | Inv OK | Mean Train Acc | Mean Test Acc | Verified `@1` | Avg Calls | Avg Reply (~tok) | Avg Sec |
+| --- | :---: | :---: | :---: | ---: | ---: | :---: | ---: | ---: | ---: |
+| `code_controlled` (3-call raw NumPy) | `101/120` (`84.2%`) | `83/120` | `98/120` | `57.7%` | `52.7%` | `1 / 2` (`+45a5af55`) | `2.98` | `~2 174` | `20.9` |
+| **`ir_bidirectional` (2-call Shared IR)** | **`116/120` (`96.7%`)** | **`89/120`** | **`112/120`** | **`63.6%`** | **`59.1%`** | **`1 / 2` (`+1818057f`)** | **`1.99`** | **`~821` (`-62%`)** | **`12.0`** |
+
+- **2.65× fewer output tokens & +6.4 pp cell accuracy across all 120 ARC-2 tasks:**
+  frugal 2-call `ir_bidirectional` beats 3-call raw NumPy on every single structural
+  metric (`+15` parsed, `+6` shape OK, `+14` inv OK, `+6.4 pp` mean test cell acc)
+  while cutting output tokens by **`-62%` (`2 174 → 821 tok`)**, calls by **`-33%`**,
+  and latency by **`-43%` (`20.9s → 12.0s`)**.
+- **Brand-new unique ARC-2 `@1` solve (`1818057f`):** `ir_bidirectional` solved
+  `1818057f` cleanly in 2 calls (`8.32s`, `0.855 → 1.000`, 3×3 cross-pattern
+  recolouring); `code_controlled` only reached `78.5%` in 3 calls, and none of
+  `modules`, `program RL`, or `rules` solved it. Merging `shared_ir_arc2_full120.jsonl`
+  into `data/experiments/source_answers_arc2_eval.json` updates the 4-source ARC-2
+  `@1` ensemble from **`4 / 5` → `5 / 6` (`83.3%`, `modules 2/2`, `program 2/2`,
+  `rules 0/0`, `llm 1/2` reproducible `pred` grids)**.
+- **Honest ARC-2 bottleneck revealed at scale (`N = 120`):**
+  on ARC-2, RL prefix search fired on only `2 / 120` tasks (`136b0064`, `4c3d4a41`)
+  and Direction-2 CPU-RL completion fired on `0 / 120` tasks under strict LOO.
+  Closing ARC-2 beyond `5 / 120` without inflating LLM calls/reasoning requires
+  **stronger multi-object relational & compositional search in CPU RL** (paired
+  donor/target objects, object-copy/stamp, subgrid-legend extraction) plus
+  **targeted multi-pass Shared-IR decomposition** (splitting perception/hypothesis
+  checking before writing the full transform).
+
 ---
 
 ## 10. Next Research Directions
 
-1. **Pure-return reminder in `CORE_IR_SPEC` & `code_rl_complete -> ir_bidirectional` full ARC-2 cascade (`N = 120`):**
-   add explicit `g = paint(g, ...)` pure-function note in `CORE_IR_SPEC` and run a
-   frugal 2-call cascade (`code_rl_complete` Pass 1 → `ir_bidirectional` Pass 2 on
-   misses) across all 120 ARC-2 evaluation tasks.
-2. **Object-level input-aware `reactive_policy`:** extend `orig_inputs` awareness
-   (which unlocked `00dbd492` and `fc754716` in `cellular_rl`) to object-level
-   `reactive_policy` so over-recolored objects (`97d7923e`) can be selectively
-   restored by relational object predicates.
-3. **Paired-object / multi-step reactive RL (`d35bdbdc` & ARC-2 Stage 2→3):**
-   extend `rl/reactive_policy.py` with relational donor/target updates so CPU RL
-   can close the remaining `90–98%` ARC-2 intermediates (`4c3d4a41`, `3dc255db`,
-   `31f7f899`).
+1. **Broaden `RL → LLM` (`extract_residual_prefix`) on ARC-2 (`2/120` → `20+/120`):**
+   add Stage-2 reactive/cellular partial prefixes and divider/panel-crop prefixes
+   so RL hands LLM concrete Shared-IR sub-programs (`split_panels`, `extract_kv`,
+   `objects`) on far more ARC-2 tasks instead of only `2/120`.
+2. **Paired-object / template-stamp CPU RL (`d35bdbdc`, `dbff022c`, `4c3d4a41`):**
+   extend `rl/reactive_policy.py` with donor→target colour transfer (using
+   `extract_kv` / legend boxes and enclosed-object relationships) and object
+   stamping/copying under strict LOO verification.
+3. **Full ARC-1 `ir_bidirectional` / `code_rl_complete` frugal pass on remaining unsolved tasks:**
+   test how many of the `229` currently unsolved ARC-1 evaluation tasks are closed
+   by 2-call `ir_bidirectional` (`~580` tok/task, `9s/task`) with input-aware
+   `cellular_rl` + `reactive_policy` completion.

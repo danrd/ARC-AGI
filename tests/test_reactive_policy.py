@@ -225,3 +225,29 @@ def test_reactive_policy_spatial_dock_extend_and_hollow():
     pcs_h = pieces_of(hollowed, 0, 2)
     refilled = apply_obj_action(hollowed, pcs_h[0], "fill_bbox", 0, pieces=pcs_h, piece_idx=0)
     assert refilled is not None and np.array_equal(refilled, g3)
+
+
+def test_reactive_policy_input_aware_restore_orig():
+    """Input-aware `solve_reactive_policy` selectively restores over-modified objects by size."""
+    def make_case(orig_col: int, bad_col: int):
+        orig = np.zeros((7, 7), dtype=int)
+        orig[1:3, 1:3] = orig_col  # 2x2 block: should stay recoloured
+        orig[5, 5] = orig_col      # 1x1 dot: LLM wrongly recoloured -> restore_orig!
+        mid = np.where(orig == orig_col, bad_col, orig)
+        tgt = mid.copy()
+        tgt[5, 5] = orig_col
+        return orig, mid, tgt
+
+    cases = [make_case(3, 8), make_case(4, 8), make_case(5, 8)]
+    te_orig, te_mid, te_tgt = make_case(6, 8)
+    res = solve_reactive_policy(
+        [(m, y) for _, m, y in cases],
+        te_mid,
+        seconds=1.5,
+        min_loo_rate=1.0,
+        orig_inputs=[x for x, _, _ in cases],
+        orig_test=te_orig,
+    )
+    assert res.solved and res.verified and res.loo_rate == 1.0
+    assert any("restore_orig" in step for step in res.program)
+    assert res.test_grid is not None and np.array_equal(res.test_grid, te_tgt)

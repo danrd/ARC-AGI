@@ -116,6 +116,7 @@ def apply_obj_action(
     bg: int,
     pieces: Optional[Sequence[Piece]] = None,
     piece_idx: int = -1,
+    orig: Optional[np.ndarray] = None,
 ) -> Optional[np.ndarray]:
     """Apply one single-object Core Knowledge primitive to `piece` on `grid`.
     Returns `None` if the action is invalid or a no-op."""
@@ -125,6 +126,15 @@ def apply_obj_action(
         return None
     arr = np.asarray(coords, dtype=np.intp)
     rs, cs = arr[:, 0], arr[:, 1]
+
+    if action_name == "restore_orig":
+        if orig is None or orig.shape != grid.shape:
+            return None
+        if np.array_equal(grid[rs, cs], orig[rs, cs]):
+            return None
+        out = grid.copy()
+        out[rs, cs] = orig[rs, cs]
+        return out
 
     if action_name == "erase":
         if np.all(grid[rs, cs] == bg):
@@ -606,6 +616,7 @@ def search_pair_trajectory(
     max_steps: int = 16,
     max_expansions: int = 600,
     timeout_s: float = 0.45,
+    orig: Optional[np.ndarray] = None,
 ) -> Optional[List[StepRecord]]:
     """Find a variable-length single-object trajectory from `inp` to `target`."""
     if np.array_equal(inp, target):
@@ -632,7 +643,7 @@ def search_pair_trajectory(
         cur_diff = int((cur != target).sum())
         for p_idx, piece in enumerate(pieces):
             for a_idx, a_name in enumerate(actions):
-                nxt = apply_obj_action(cur, piece, a_name, bg, pieces=pieces, piece_idx=p_idx)
+                nxt = apply_obj_action(cur, piece, a_name, bg, pieces=pieces, piece_idx=p_idx, orig=orig)
                 if nxt is None:
                     continue
                 if np.array_equal(nxt, target):
@@ -705,7 +716,12 @@ def _exact_hole_count(piece: Piece) -> int:
     return cnt
 
 
-def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> List[Dict[str, bool]]:
+def object_predicates(
+    grid: np.ndarray,
+    pieces: Sequence[Piece],
+    bg: int,
+    orig: Optional[np.ndarray] = None,
+) -> List[Dict[str, bool]]:
     """Compute human-readable boolean Core Knowledge predicates per `Piece`.
     100% permutation-equivariant (no slot indices, no raw grid coordinates)."""
     n = len(pieces)
@@ -959,6 +975,19 @@ def object_predicates(grid: np.ndarray, pieces: Sequence[Piece], bg: int) -> Lis
             preds[f"col=={c}"] = (col == c)
             preds[f"touch_col=={c}"] = (c in touch_cols)
             preds[f"near_col=={c}"] = (nearest_col == c)
+
+        if orig is not None and orig.shape == grid.shape:
+            obg = background_of(orig)
+            arr_p = np.asarray(p.coords, dtype=np.intp)
+            ovals = orig[arr_p[:, 0], arr_p[:, 1]]
+            gvals = grid[arr_p[:, 0], arr_p[:, 1]]
+            preds["changed_from_orig"] = bool(np.any(gvals != ovals))
+            preds["orig_all_bg"] = bool(np.all(ovals == obg))
+            preds["orig_has_fg"] = bool(np.any(ovals != obg))
+            odom = _dominant_colour(orig, p.coords)
+            for c in range(10):
+                if c != obg:
+                    preds[f"orig_col=={c}"] = (odom == c)
         out.append(preds)
     return out
 
@@ -1141,6 +1170,7 @@ def run_reactive_rules(
     inp: np.ndarray,
     level: int,
     max_steps: int = 24,
+    orig: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, int]:
     """Execute reactive object rules in a closed loop until no valid rule fires (STOP)."""
     bg = background_of(inp)
@@ -1150,13 +1180,13 @@ def run_reactive_rules(
         pieces = pieces_of(cur, bg, level)
         if not pieces:
             return cur, step
-        preds_list = object_predicates(cur, pieces, bg)
+        preds_list = object_predicates(cur, pieces, bg, orig=orig)
         fired = False
         for rule in rules:
             for p_idx, (piece, preds) in enumerate(zip(pieces, preds_list)):
                 if not rule.matches(preds):
                     continue
-                nxt = apply_obj_action(cur, piece, rule.action, bg, pieces=pieces, piece_idx=p_idx)
+                nxt = apply_obj_action(cur, piece, rule.action, bg, pieces=pieces, piece_idx=p_idx, orig=orig)
                 if nxt is None:
                     continue
                 key = nxt.tobytes()
@@ -1179,6 +1209,7 @@ def induce_reactive_program(
     actions: Sequence[str],
     max_steps: int = 24,
     pred_discounts: Optional[Dict[str, float]] = None,
+    orig_inputs: Optional[Sequence[Optional[np.ndarray]]] = None,
 ) -> Optional[List[ReactiveRule]]:
     """Induce a minimal-MDL closed-loop ReactiveRule list from per-pair trajectories
     and verify 100% closed-loop reproduction on all `trajs`."""
@@ -1194,13 +1225,14 @@ def induce_reactive_program(
     erase_idx = next((a for a in used_action_idxs if actions[a] == "erase"), None)
     non_erase_idxs = [a for a in used_action_idxs if a != erase_idx]
 
-    for inp, target, tr in trajs:
+    for t_idx, (inp, target, tr) in enumerate(trajs):
+        orig = orig_inputs[t_idx] if (orig_inputs is not None and t_idx < len(orig_inputs)) else None
         bg = background_of(inp)
         for rec in tr:
             pieces = pieces_of(rec.grid, bg, level)
             if not pieces or rec.piece_idx >= len(pieces):
                 continue
-            preds_list = object_predicates(rec.grid, pieces, bg)
+            preds_list = object_predicates(rec.grid, pieces, bg, orig=orig)
             pos_by_a[rec.action_idx].append(preds_list[rec.piece_idx])
 
             cur_diff = int((rec.grid != target).sum())
@@ -1208,7 +1240,7 @@ def induce_reactive_program(
             if erase_idx is not None and non_erase_idxs:
                 for j, piece in enumerate(pieces):
                     for oa in non_erase_idxs:
-                        nxt_o = apply_obj_action(rec.grid, piece, actions[oa], bg, pieces=pieces, piece_idx=j)
+                        nxt_o = apply_obj_action(rec.grid, piece, actions[oa], bg, pieces=pieces, piece_idx=j, orig=orig)
                         if nxt_o is not None and int((nxt_o != target).sum()) < cur_diff:
                             handled_by_other.add(j)
                             break
@@ -1217,7 +1249,7 @@ def induce_reactive_program(
                 for j, piece in enumerate(pieces):
                     if j == rec.piece_idx and a_idx == rec.action_idx:
                         continue
-                    nxt = apply_obj_action(rec.grid, piece, a_name, bg, pieces=pieces, piece_idx=j)
+                    nxt = apply_obj_action(rec.grid, piece, a_name, bg, pieces=pieces, piece_idx=j, orig=orig)
                     if nxt is None:
                         continue
                     nxt_diff = int((nxt != target).sum())
@@ -1232,11 +1264,11 @@ def induce_reactive_program(
         # Terminal STOP negatives: at `target`, no rule may validly fire
         t_pieces = pieces_of(target, bg, level)
         if t_pieces:
-            t_preds = object_predicates(target, t_pieces, bg)
+            t_preds = object_predicates(target, t_pieces, bg, orig=orig)
             for a_idx in used_action_idxs:
                 a_name = actions[a_idx]
                 for j, piece in enumerate(t_pieces):
-                    if apply_obj_action(target, piece, a_name, bg, pieces=t_pieces, piece_idx=j) is not None:
+                    if apply_obj_action(target, piece, a_name, bg, pieces=t_pieces, piece_idx=j, orig=orig) is not None:
                         neg_by_a[a_idx].append(t_preds[j])
                         if a_idx == erase_idx:
                             cascade_neg_erase.append(t_preds[j])
@@ -1275,8 +1307,14 @@ def induce_reactive_program(
         perms = list(itertools.permutations(combo)) if len(combo) <= 3 else [combo, tuple(reversed(combo))]
         for perm in perms:
             if all(
-                np.array_equal(run_reactive_rules(perm, inp, level, max_steps=max_steps)[0], target)
-                for inp, target, _ in trajs
+                np.array_equal(
+                    run_reactive_rules(
+                        perm, inp, level, max_steps=max_steps,
+                        orig=(orig_inputs[idx] if (orig_inputs is not None and idx < len(orig_inputs)) else None),
+                    )[0],
+                    target,
+                )
+                for idx, (inp, target, _) in enumerate(trajs)
             ):
                 best_prog = list(perm)
                 best_cost = cost
@@ -1314,19 +1352,40 @@ def solve_reactive_policy(
     max_pair_steps: int = 16,
     min_loo_rate: float = 0.75,
     bank: Optional[MacroBank] = None,
+    orig_inputs: Optional[Sequence[np.ndarray]] = None,
+    orig_test: Optional[np.ndarray] = None,
 ) -> ReactiveFound:
     """Full Stage 1 -> 2 -> 3 zero-training reactive object policy solver.
 
     Requires `pairs` to be shape-preserving (`inp.shape == out.shape`).
     `min_loo_rate=0.75` requires 100% LOO on 2-pair and 3-pair tasks (`2/2`, `3/3`),
     and at most 1 held-out fold miss on 4+ pair tasks (`>= 3/4`, `>= 5/6`).
+    Optional `orig_inputs` / `orig_test` enable input-aware residual completion
+    (`restore_orig` + `changed_from_orig` / `orig_col==c` predicates).
     """
     t0 = time.time()
     train_pairs = [(np.asarray(i), np.asarray(o)) for i, o in pairs]
     if not train_pairs or any(i.shape != o.shape for i, o in train_pairs):
         return ReactiveFound(solved=False, verified=False, seconds=time.time() - t0)
 
+    test_arr = np.asarray(test_input)
+    use_orig = (
+        orig_inputs is not None
+        and orig_test is not None
+        and len(orig_inputs) == len(train_pairs)
+        and all(np.asarray(oi).shape == m.shape for oi, (m, _) in zip(orig_inputs, train_pairs))
+        and np.asarray(orig_test).shape == test_arr.shape
+    )
+    orig_train: Optional[List[np.ndarray]] = (
+        [np.asarray(oi, dtype=int) for oi in orig_inputs] if (use_orig and orig_inputs is not None) else None
+    )
+    orig_te: Optional[np.ndarray] = np.asarray(orig_test, dtype=int) if (use_orig and orig_test is not None) else None
+
     levels, actions = narrow_reactive_primitives(train_pairs)
+    if orig_train is not None and any(
+        np.any((m != y) & (oi == y)) for (m, y), oi in zip(train_pairs, orig_train)
+    ):
+        actions = ["restore_orig", *[a for a in actions if a != "restore_orig"]]
     if not actions:
         return ReactiveFound(solved=False, verified=False, seconds=time.time() - t0)
 
@@ -1388,12 +1447,13 @@ def solve_reactive_policy(
                 break
             per_pair_budget = min(0.65, max(0.08, (deadline - time.time()) / max(len(train_pairs) + 1, 2)))
             trajs: List[Tuple[np.ndarray, np.ndarray, List[StepRecord]]] = []
-            for inp, out in train_pairs:
+            for p_idx, (inp, out) in enumerate(train_pairs):
                 if time.time() >= deadline:
                     break
                 tr = search_pair_trajectory(
                     inp, out, level, pass_actions,
                     max_steps=max_pair_steps, max_expansions=600, timeout_s=per_pair_budget,
+                    orig=(orig_train[p_idx] if orig_train is not None else None),
                 )
                 if tr is None:
                     break
@@ -1404,7 +1464,8 @@ def solve_reactive_policy(
             lengths = [len(t[2]) for t in trajs]
             max_roll = max(max(lengths) + 6, 16)
             prog = induce_reactive_program(
-                trajs, level, pass_actions, max_steps=max_roll, pred_discounts=pred_discounts,
+                trajs, level, pass_actions, max_steps=max_roll,
+                pred_discounts=pred_discounts, orig_inputs=orig_train,
             )
             if prog is None:
                 continue
@@ -1417,19 +1478,24 @@ def solve_reactive_policy(
                     if time.time() >= deadline + 0.5:
                         break
                     sub_trajs = trajs[:k] + trajs[k + 1:]
+                    sub_orig = (orig_train[:k] + orig_train[k + 1:]) if orig_train is not None else None
                     sub_prog = induce_reactive_program(
-                        sub_trajs, level, pass_actions, max_steps=max_roll, pred_discounts=pred_discounts,
+                        sub_trajs, level, pass_actions, max_steps=max_roll,
+                        pred_discounts=pred_discounts, orig_inputs=sub_orig,
                     )
                     if sub_prog is None:
                         continue
                     held_inp, held_out, _ = trajs[k]
-                    pred_h, _ = run_reactive_rules(sub_prog, held_inp, level, max_steps=max_roll)
+                    pred_h, _ = run_reactive_rules(
+                        sub_prog, held_inp, level, max_steps=max_roll,
+                        orig=(orig_train[k] if orig_train is not None else None),
+                    )
                     if pred_h.shape == held_out.shape and np.array_equal(pred_h, held_out):
                         loo_hits += 1
             loo_rate = (loo_hits / n) if n >= 2 else 0.0
             verified = (n >= 2) and (loo_rate >= min_loo_rate - 1e-9)
 
-            test_grid, test_steps = run_reactive_rules(prog, np.asarray(test_input), level, max_steps=max_roll)
+            test_grid, test_steps = run_reactive_rules(prog, test_arr, level, max_steps=max_roll, orig=orig_te)
             res = ReactiveFound(
                 solved=True,
                 verified=verified,

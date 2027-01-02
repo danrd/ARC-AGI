@@ -78,13 +78,16 @@ def _rule_answer(task_id, split=SPLIT, dataset="ARC"):
     return task_id, (guesses[0].tolist(), found[0].cost) if guesses else None
 
 
-def controlled_llm_answers(paths, verified_only: bool = True):
+def controlled_llm_answers(paths, verified_only: bool = True, dataset: str = "ARC", split: str = SPLIT):
     """Load test predictions from `controlled_llm_eval.py` JSONL logs (`pred` field).
 
-    Prefers `train_check_passed` rows (in arm order); when `verified_only=False`,
-    falls back to the highest-accuracy parsed grid (`invariants_ok` tie-break).
+    Prefers `train_check_passed` rows (in arm order); for legacy verified code rows
+    written before `pred` was logged, deterministically replays the saved `transform`
+    function on train+test. When `verified_only=False`, falls back to the highest-accuracy
+    parsed grid (`invariants_ok` tie-break).
     """
     by_task = {}
+    legacy_ch = None
     for path in paths:
         if not Path(path).exists():
             continue
@@ -92,7 +95,25 @@ def controlled_llm_answers(paths, verified_only: bool = True):
             if not line.strip():
                 continue
             row = json.loads(line)
-            if "task" in row and row.get("pred") is not None:
+            if "task" not in row:
+                continue
+            if row.get("pred") is None and row.get("train_check_passed"):
+                from orchestration.controlled_llm import execute_transform_code, extract_python_code
+
+                if legacy_ch is None:
+                    legacy_ch, _ = load_split(split, dataset)
+                tid = row["task"]
+                if tid in legacy_ch:
+                    pairs = [(np.asarray(p["input"], int), np.asarray(p["output"], int)) for p in legacy_ch[tid]["train"]]
+                    tin = np.asarray(legacy_ch[tid]["test"][0]["input"], int)
+                    for hyp in (row.get("revised_hypothesis"), row.get("hypothesis")):
+                        code = extract_python_code(hyp or "")
+                        if code:
+                            ex = execute_transform_code(code, pairs, tin)
+                            if ex.ok and ex.all_exact and ex.test_grid is not None:
+                                row["pred"] = ex.test_grid.tolist()
+                                break
+            if row.get("pred") is not None:
                 by_task.setdefault(row["task"], []).append(row)
     out = {}
     for task_id, rows in by_task.items():
@@ -266,7 +287,10 @@ def main():
         Path(args.answers).write_text(json.dumps(answers) + "\n")
     elif args.add_controlled_llm:
         answers = json.loads(Path(args.answers).read_text()) if Path(args.answers).exists() else {}
-        answers["llm"] = controlled_llm_answers(args.add_controlled_llm, verified_only=not args.include_unverified)
+        answers["llm"] = controlled_llm_answers(
+            args.add_controlled_llm, verified_only=not args.include_unverified,
+            dataset=args.dataset, split=args.split,
+        )
         Path(args.answers).write_text(json.dumps(answers) + "\n")
     elif not args.score_only:
         Path(args.answers).write_text(json.dumps(make_answers(args.workers, args.transform_glob, args.split,

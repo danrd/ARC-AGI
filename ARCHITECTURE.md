@@ -309,8 +309,8 @@ graph TD
   rl -->|14| data
   orchestration -->|13| symbolic
   orchestration -->|12| rl
+  scripts -->|12| orchestration
   scripts -->|12| symbolic
-  scripts -->|11| orchestration
   scripts -->|10| subsymbolic
   orchestration -->|5| data
   data -->|3| rl
@@ -340,7 +340,7 @@ graph TD
 | `orchestration.blocks` | 3 |
 | `orchestration.configs` | 17 |
 | `orchestration.context` | 1 |
-| `orchestration.controlled_llm` | 3 |
+| `orchestration.controlled_llm` | 4 |
 | `orchestration.data_requests` | 3 |
 | `orchestration.elicit_trace_needs` | 1 |
 | `orchestration.feedback` | 4 |

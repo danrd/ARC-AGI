@@ -1248,7 +1248,10 @@ def run_controlled_protocol(
                 comp_stage = "rl_complete_cellular"
                 comp_desc = "; ".join(cf.program)
             else:
-                rf = solve_reactive_policy(res_pairs, best_grid, seconds=1.2, min_loo_rate=0.75)
+                rf = solve_reactive_policy(
+                    res_pairs, best_grid, seconds=1.2, min_loo_rate=0.75,
+                    orig_inputs=orig_ins, orig_test=active_test,
+                )
                 if rf.verified and rf.test_grid is not None:
                     completed_grid = rf.test_grid
                     comp_stage = "rl_complete_reactive"

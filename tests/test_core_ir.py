@@ -124,6 +124,17 @@ def test_core_ir_panels_kv_slide_flood_connect_and_rl_export():
     assert len(objs) == 2 and objs[0] == objs[0] and objs[0] != objs[1] and len(set(objs)) == 2
     assert rl_prefix_to_ir("tile_2x2", []) is not None
 
+    # 5. D4-equivariant extract_kv on bottom-mounted legend + structural starter detection
+    from symbolic.core_ir import detect_structural_ir_starter
+
+    gbot = np.zeros((6, 6), dtype=int)
+    gbot[4, 0:3] = [7, 8, 9]  # interior-facing values
+    gbot[5, 0:3] = [2, 3, 4]  # bottom border-facing keys
+    gbot[1, 1] = 2
+    assert extract_kv(gbot) == {2: 7, 3: 8, 4: 9}
+    det = detect_structural_ir_starter([(g1d, g1d)], g1d)
+    assert det is not None and det[0] == "structural_panels" and "split_panels" in det[1]
+
     # 4. RL -> IR export produces valid Python IR code
     code = rl_prefix_to_ir("tile_3x3", ["yellow_stroke_gap_down"])
     assert code is not None and "tile(out, 3, 3)" in code and "def transform(grid):" in code

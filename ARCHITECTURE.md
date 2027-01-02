@@ -302,8 +302,8 @@ graph TD
   tests -->|46| orchestration
   scripts -->|37| rl
   orchestration -->|33| subsymbolic
-  rl -->|32| symbolic
-  tests -->|25| data
+  rl -->|33| symbolic
+  tests -->|26| data
   scripts -->|17| data
   tests -->|16| scripts
   rl -->|14| data
@@ -333,7 +333,7 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 19 |
+| `data.datasets.splits` | 20 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -437,7 +437,7 @@ graph TD
 | `symbolic.analyzer` | 3 |
 | `symbolic.cell_features` | 10 |
 | `symbolic.color_names` | 1 |
-| `symbolic.core_ir` | 2 |
+| `symbolic.core_ir` | 3 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 4 |
 | `symbolic.invariants` | 7 |
@@ -462,7 +462,7 @@ Packages that import each other:
   - `data.configs.rl_configs imports rl.policy`
   - `data.configs.rl_configs imports rl.utils`
   - `data.datasets.ARC.arc_dataset imports rl.arc_task`
-- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (32):
+- `symbolic` -> `rl` (1) against `rl` -> `symbolic` (33):
   - `symbolic.summaries imports rl.arc_task`
 - `data` -> `utils` (1) against `utils` -> `data` (1):
   - `data.datasets.ARC.arc_dataset imports utils.utils`

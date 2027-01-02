@@ -251,3 +251,16 @@ def test_reactive_policy_input_aware_restore_orig():
     assert res.solved and res.verified and res.loo_rate == 1.0
     assert any("restore_orig" in step for step in res.program)
     assert res.test_grid is not None and np.array_equal(res.test_grid, te_tgt)
+
+
+def test_reactive_policy_legend_fillholes_by_kv_arc2_dbff022c():
+    """General D4-equivariant `fillholes_by_kv` solves ARC-2 `dbff022c` purely on CPU (3/3 LOO)."""
+    from data.datasets.splits import load_split
+
+    ch2, sol2 = load_split("evaluation", "ARC2")
+    pairs = [(np.asarray(p["input"], int), np.asarray(p["output"], int)) for p in ch2["dbff022c"]["train"]]
+    tin = np.asarray(ch2["dbff022c"]["test"][0]["input"], int)
+    tgt = np.asarray(sol2["dbff022c"][0], int)
+    res = solve_reactive_policy(pairs, tin, seconds=2.5, min_loo_rate=0.75)
+    assert res.solved and res.verified and res.loo_rate == 1.0
+    assert res.test_grid is not None and np.array_equal(res.test_grid, tgt)

@@ -1058,17 +1058,24 @@ def run_controlled_protocol(
     active_test = np.asarray(test_input, dtype=int)
     residual_note: Optional[str] = None
     rl_ir_starter: Optional[str] = None
-    if cfg.arm == "ir_bidirectional" and residual is not None:
-        from symbolic.core_ir import rl_prefix_to_ir
+    if cfg.arm == "ir_bidirectional":
+        from symbolic.core_ir import detect_structural_ir_starter, rl_prefix_to_ir
 
-        rl_steps = residual.program[1:] if (residual.program and residual.program[0] == residual.transform) else residual.program
-        rl_ir_starter = rl_prefix_to_ir(residual.transform, rl_steps)
-        res.used_residual = True
-        res.residual_desc = " -> ".join(residual.program)
-        if rl_ir_starter is None:
-            active_pairs = residual.train_pairs
-            active_test = residual.test_input
-            residual_note = residual.description
+        if residual is not None:
+            rl_steps = residual.program[1:] if (residual.program and residual.program[0] == residual.transform) else residual.program
+            rl_ir_starter = rl_prefix_to_ir(residual.transform, rl_steps)
+            res.used_residual = True
+            res.residual_desc = " -> ".join(residual.program)
+            if rl_ir_starter is None:
+                active_pairs = residual.train_pairs
+                active_test = residual.test_input
+                residual_note = residual.description
+        if rl_ir_starter is None and not res.used_residual:
+            detected = detect_structural_ir_starter(active_pairs, active_test)
+            if detected is not None:
+                tag, rl_ir_starter = detected
+                res.used_residual = True
+                res.residual_desc = tag
     elif cfg.arm in ("residual_controlled", "residual_code", "perception_code", "contrastive_code") and residual is not None:
         active_pairs = residual.train_pairs
         active_test = residual.test_input

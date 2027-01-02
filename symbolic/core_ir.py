@@ -240,25 +240,58 @@ def join_panels(
 
 
 def extract_kv(grid: np.ndarray, bg_col: Optional[int] = None) -> Dict[int, int]:
-    """Detect a solid 2-row or 2-col colour-pair legend block and return `{key_col: val_col}`."""
+    """Detect a solid 2-row or 2-col colour-pair legend block and return `{key_col: val_col}`.
+
+    D4-equivariant for edge-mounted legends: the border-facing row/column holds keys
+    and the interior-facing row/column holds values (falling back to non-legend colour
+    overlap when floating in the interior).
+    """
     arr = np.asarray(grid, dtype=int)
+    h, w = arr.shape
     b = bg(arr) if bg_col is None else int(bg_col)
     objs = objects(arr, bg_col=b, conn=8, same_color=False)
-    key_sub = None
+    key_obj: Optional[Obj] = None
     other_cols = set()
     for o in objs:
         if np.all(o.subgrid != b) and (o.h == 2 or o.w == 2) and len(o.colors) > 2:
-            if key_sub is None:
-                key_sub = o.subgrid
+            if key_obj is None:
+                key_obj = o
                 continue
         other_cols.update(o.colors)
-    if key_sub is None:
+    if key_obj is None:
         return {}
-    row_map = {int(key_sub[0, j]): int(key_sub[1, j]) for j in range(key_sub.shape[1])} if key_sub.shape[0] == 2 else {}
-    col_map = {int(key_sub[i, 0]): int(key_sub[i, 1]) for i in range(key_sub.shape[0])} if key_sub.shape[1] == 2 else {}
-    if row_map and col_map:
-        return row_map if len(set(row_map) & other_cols) >= len(set(col_map) & other_cols) else col_map
-    return row_map or col_map
+    sub = key_obj.subgrid
+    top_edge = key_obj.r0 == 0 and key_obj.r1 < h - 1
+    bot_edge = key_obj.r1 == h - 1 and key_obj.r0 > 0
+    left_edge = key_obj.c0 == 0 and key_obj.c1 < w - 1
+    right_edge = key_obj.c1 == w - 1 and key_obj.c0 > 0
+
+    def _row_map(flip: bool) -> Dict[int, int]:
+        kr, vr = (1, 0) if flip else (0, 1)
+        return {int(sub[kr, j]): int(sub[vr, j]) for j in range(sub.shape[1])}
+
+    def _col_map(flip: bool) -> Dict[int, int]:
+        kc, vc = (1, 0) if flip else (0, 1)
+        return {int(sub[i, kc]): int(sub[i, vc]) for i in range(sub.shape[0])}
+
+    # Edge-mounted orientation (invariant to mid-rollout painting!)
+    if key_obj.h == 2 and (key_obj.w > 2 or ((top_edge or bot_edge) and not (left_edge or right_edge))):
+        if bot_edge:
+            return _row_map(flip=True)
+        if top_edge:
+            return _row_map(flip=False)
+    if key_obj.w == 2 and (key_obj.h > 2 or ((left_edge or right_edge) and not (top_edge or bot_edge))):
+        if right_edge:
+            return _col_map(flip=True)
+        if left_edge:
+            return _col_map(flip=False)
+
+    candidates: List[Dict[int, int]] = []
+    if key_obj.h == 2:
+        candidates.extend([_row_map(False), _row_map(True)])
+    if key_obj.w == 2:
+        candidates.extend([_col_map(False), _col_map(True)])
+    return max(candidates, key=lambda m: len(set(m) & other_cols)) if candidates else {}
 
 
 def _mask_of(target: Union[Obj, np.ndarray]) -> np.ndarray:
@@ -536,6 +569,94 @@ def rl_prefix_to_ir(transform_name: Optional[str], rl_steps: Sequence[str]) -> O
         expr_lines.append(f"    # RL also tried: {' -> '.join(rl_steps)} (edit or replace below)")
     expr_lines.append("    return out")
     return "\n".join(expr_lines)
+
+
+def detect_structural_ir_starter(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+) -> Optional[Tuple[str, str]]:
+    """Detect a verified Core-Knowledge structural decomposition across ALL train pairs
+    and `test_input`, returning `(tag, editable_ir_starter_code)` without mutating grids.
+
+    Covers four 100% general Core-Knowledge structures:
+    1. Consistent `extract_kv` 2-row/2-col colour-pair legend across all inputs.
+    2. Consistent interior `dividers` + `split_panels` across all inputs.
+    3. Exact `crop_content(inp).shape == out.shape` across all training pairs.
+    4. Same-shape tasks where objects with interior holes (`o.holes > 0`) have
+       changed hole cells (`inp -> out`) across every training pair.
+    """
+    if not pairs:
+        return None
+    norm_pairs = [(np.asarray(i, dtype=int), np.asarray(o, dtype=int)) for i, o in pairs]
+    te = np.asarray(test_input, dtype=int)
+    all_in = [i for i, _ in norm_pairs] + [te]
+
+    # 1. Verified colour-pair legend (`extract_kv`)
+    kvs = [extract_kv(g) for g in all_in]
+    if all(bool(k) for k in kvs):
+        sample_kv = dict(list(kvs[0].items())[:4])
+        code = (
+            "def transform(grid):\n"
+            "    out = grid.copy()\n"
+            f"    kv = extract_kv(grid)  # verified legend on all inputs (e.g. Ex1: {sample_kv})\n"
+            "    for o in objects(grid, ignore_dividers=True):\n"
+            "        # complete using kv, o.color, o.holes, fill_holes/paint/erase (pure: out = ...)\n"
+            "        pass\n"
+            "    return out"
+        )
+        return "structural_kv", code
+
+    # 2. Verified divider / panel split (`dividers` + `split_panels`)
+    divs = [dividers(g) for g in all_in]
+    if all(d[0] is not None for d in divs):
+        p0 = split_panels(norm_pairs[0][0])
+        is_2d = bool(p0) and isinstance(p0[0], list)
+        shape_hint = (
+            f"2D list[{len(p0)}x{len(p0[0])}]" if is_2d else f"flat 1D list of {len(p0)} panels"
+        )
+        same_sh = all(i.shape == o.shape for i, o in norm_pairs)
+        if same_sh:
+            tail = "    return join_panels(panels, dcol)  # or modify out in-place"
+        else:
+            tail = "    # output is a single/combined panel (check shape contract above)\n    return panels[0][0] if isinstance(panels[0], list) else panels[0]"
+        code = (
+            "def transform(grid):\n"
+            "    dcol, r_div, c_div = dividers(grid)\n"
+            f"    panels = split_panels(grid)  # verified {shape_hint}\n"
+            f"{tail}"
+        )
+        return "structural_panels", code
+
+    # 3. Exact tight bounding-box crop (`crop_content`)
+    if all(i.shape != o.shape and crop_content(i).shape == o.shape for i, o in norm_pairs):
+        code = (
+            "def transform(grid):\n"
+            "    out = crop_content(grid)  # matches exact output shape on all train pairs\n"
+            "    return out"
+        )
+        return "structural_crop", code
+
+    # 4. Same-shape tasks whose object holes actually change in every training pair
+    if all(i.shape == o.shape for i, o in norm_pairs):
+        hole_changed_all = True
+        for i, o in norm_pairs:
+            h_objs = [obj for obj in objects(i, ignore_dividers=True) if obj.holes > 0]
+            if not h_objs or not any(np.any(o[obj.hole_mask] != i[obj.hole_mask]) for obj in h_objs):
+                hole_changed_all = False
+                break
+        if hole_changed_all and any(obj.holes > 0 for obj in objects(te, ignore_dividers=True)):
+            code = (
+                "def transform(grid):\n"
+                "    out = grid.copy()\n"
+                "    for o in objects(grid, ignore_dividers=True):\n"
+                "        if o.holes > 0:\n"
+                "            # interior hole cells change on every example; assign out = fill_holes(out, o, ...)\n"
+                "            pass\n"
+                "    return out"
+            )
+            return "structural_holes", code
+
+    return None
 
 
 #: Concise Shared Core-Knowledge IR specification for LLM prompts (~175 tokens).

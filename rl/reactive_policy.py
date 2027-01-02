@@ -34,6 +34,7 @@ import numpy as np
 from rl.program_env import Action, ProgramEnv
 from symbolic import rule_search
 from symbolic.cell_features import background as background_of
+from symbolic.core_ir import extract_kv
 from symbolic.grid_transforms import transformed
 from symbolic.macro_bank import MacroBank, abstract_reactive_action
 from symbolic.object_transitions import analyze_object_transitions
@@ -217,6 +218,16 @@ def apply_obj_action(
                     if oc != my_col:
                         cands.append((oc, _is_divider(other, grid.shape)))
             partner_col = _unique_partner_colour(cands)
+            if partner_col is None or np.all(grid[rs, cs] == partner_col):
+                return None
+            out = grid.copy()
+            out[rs, cs] = partner_col
+            return out
+
+        if action_name == "recolor_by_kv":
+            kv = extract_kv(grid, bg_col=bg)
+            my_col = _dominant_colour(grid, coords)
+            partner_col = kv.get(my_col)
             if partner_col is None or np.all(grid[rs, cs] == partner_col):
                 return None
             out = grid.copy()
@@ -461,8 +472,16 @@ def apply_obj_action(
                     changed = True
         return out if (changed and not np.array_equal(out, grid)) else None
 
-    if action_name.startswith("fillholes_"):
-        col = int(action_name.split("_")[1])
+    if action_name == "fillholes_by_kv" or action_name.startswith("fillholes_"):
+        if action_name == "fillholes_by_kv":
+            kv = extract_kv(grid, bg_col=bg)
+            my_col = _dominant_colour(grid, coords)
+            col_opt = kv.get(my_col)
+            if col_opt is None:
+                return None
+            col = int(col_opt)
+        else:
+            col = int(action_name.split("_")[1])
         r0, r1 = int(rs.min()), int(rs.max()) + 1
         c0, c1 = int(cs.min()), int(cs.max()) + 1
         bh, bw = r1 - r0, c1 - c0
@@ -536,6 +555,13 @@ def narrow_reactive_primitives(
             recolored_any = True
 
     actions: List[str] = []
+
+    has_kv = all(bool(extract_kv(inp, bg_col=bg)) for (inp, _), bg in zip(train_pairs, bgs))
+    if has_kv:
+        if added_any:
+            actions.append("fillholes_by_kv")
+        if recolored_any or added_cols:
+            actions.append("recolor_by_kv")
 
     # Non-destructive transforms BEFORE `erase` so marker/legend objects remain
     # observable while other objects react to them (and direct `recolor_<c>`
@@ -792,6 +818,7 @@ def object_predicates(
     # Precompute relational colour-lookup context across all pieces
     edge_flags = [_is_divider(p, (h, w)) for p in pieces]
     enclosed_lookup = _enclosed_colour_map(grid, pieces)
+    kv_lookup = extract_kv(grid, bg_col=bg)
     inside_cols = set()
     for i_idx in range(n):
         ir0, ir1, ic0, ic1 = bboxes[i_idx]
@@ -940,6 +967,7 @@ def object_predicates(
             "has_holes_twin_diff_col": _unique_partner_colour(holes_cands) is not None,
             "has_area_twin_diff_col": _unique_partner_colour(area_cands) is not None,
             "has_enclosed_match": col in enclosed_lookup,
+            "has_kv_match": col in kv_lookup,
             "has_unique_touch_col": len(touch_diff_cols) == 1,
             "is_col_inside_other": col in inside_cols,
             "inside_other": inside_other,
@@ -999,7 +1027,7 @@ _POSITIONAL_EXTREMA = frozenset({
 _RELATIONAL_MATCH_PREDS = frozenset({
     "has_shape_twin_diff_col", "has_holes_twin_diff_col",
     "has_area_twin_diff_col", "has_enclosed_match",
-    "has_unique_touch_col", "is_col_inside_other",
+    "has_kv_match", "has_unique_touch_col", "is_col_inside_other",
 })
 
 

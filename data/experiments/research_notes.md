@@ -325,7 +325,66 @@ Knowledge helpers `np`, `ndimage`, `background`, `pieces_of`) — on the ARC-1
 
 ---
 
-## 8. Next Research Directions
+## 8. Ablation 7 — Generation Frugality & 4B–31B Parameter Scaling (`scripts/code_ablation_and_scaling.py`)
+
+To determine **what can be stripped from LLM generation** and **how non-reasoning
+code synthesis scales with model weights (dense & MoE)** under strict `@1`
+evaluation (`max_calls = 2`, `reasoning = False`), we ran two controlled
+benchmarks on a fixed 40-task ARC-1 evaluation panel (`runs/code_ablation_40.jsonl`
+and `runs/code_scaling_40.jsonl`):
+
+### A. Generation Component Ablation (`google/gemma-4-31b-it fp8`, `N = 40`, `max_calls = 2`)
+
+| Variant | 1-call Ver `@1` | 2-call Ver `@1` | All-Parsed `@1` | Mean Acc | ~In Tok/task | ~Out Tok/task | Avg Sec |
+| --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| **`full_prose`** (2-line rule + code, `max_tok=1100`) | **`6 / 7`** | **`11 / 12`** | **12** | **`73.8%`** | `2 611` | `1 170` | `12.9` |
+| `lean_code_only` (no prose/comments, `max_tok=500`) | `1 / 1` | `4 / 4` | 6 | `46.4%` | `2 345` | `771` | `8.2` |
+| `lean_no_helpers` (lean, pure `numpy`, no `pieces_of`) | `3 / 3` | `5 / 5` | 8 | `48.4%` | `2 151` | `701` | `7.4` |
+| `lean_no_invariants` (lean, no `symbolic.invariants`) | `2 / 2` | `5 / 5` | 6 | `39.7%` | `2 208` | `748` | `8.9` |
+| `lean_with_perception` (lean + `object_transitions`) | `2 / 2` | `5 / 5` | 7 | `45.5%` | `2 465` | `768` | `8.5` |
+
+- **What CANNOT be removed:** forbidding the 2-line rule / comments and capping
+  `max_tokens = 500` collapses `1-call` verified solves **6×** (`6/7 -> 1/1`)
+  and `2-call` solves nearly **3×** (`11/12 -> 4/4`, mean acc `-27.4%`). With
+  `reasoning = False`, those ~200 tokens of short prose + comments act as the
+  model's structured micro-scratchpad before emitting Python. Removing the
+  `≤ 5`-line `symbolic.invariants` contract also hurts cell accuracy (`-6.7%`).
+- **What CAN be removed:** custom helper specs (`pieces_of`/`background`) in the
+  prompt are unnecessary — `lean_no_helpers` (pure `numpy`) actually outperforms
+  `lean_code_only` (`5/5`, `48.4%` vs `4/4`, `46.4%`) while saving `~200` input
+  tokens/call. And keeping the budget at `max_calls = 2` (vs 2-pass `5.21` calls)
+  captures the steepest efficiency knee (`~1.1k` output tokens/task total).
+
+### B. Dense & MoE Weight-Scaling Curve (`full_prose`, `N = 40`, `max_calls = 2`, 0 API errors)
+
+| Model | Params (Active) | `exec_ok` | `trunc` | `best_train_acc` | 1-call Ver `@1` | 2-call Ver `@1` | ~Out Tok/task |
+| --- | --- | :---: | :---: | ---: | :---: | :---: | ---: |
+| `google/gemma-3-4b-it` | 4B dense (4B) | `23/40` | `1/40` | `33.0%` | `0 / 0` | `0 / 0` | `566` |
+| `google/gemma-3-12b-it` | 12B dense (12B) | `35/40` | `0/40` | `45.7%` | `0 / 0` | `0 / 0` | `595` |
+| `google/gemma-3-27b-it` | 27B dense (27B) | `36/40` | `0/40` | `53.4%` | `0 / 0` | `0 / 0` | `616` |
+| `qwen/qwen3-14b` | 14B dense (14B) | `39/40` | `4/40` | `58.4%` | `0 / 0` | `0 / 0` | `1 053` |
+| `qwen/qwen3-30b-a3b` | 30B MoE (3B act) | `17/40` | `27/40` | `32.6%` | `0 / 0` | `0 / 0` | `1 900` |
+| `google/gemma-4-26b-a4b` | 26B MoE (4B act) | `16/40` | `27/40` | `30.0%` | **`2 / 2`** | **`2 / 2`** | `1 826` |
+| **`google/gemma-4-31b-it`** | **31B dense (31B)** | **`36/40`** | `6/40` | **`77.1%`** | **`7 / 8`** | **`13 / 14`** | **`1 132`** |
+
+- **Sharp capability phase transition:** `best_train_acc` scales smoothly across
+  models (`33.0% -> 45.7% -> 53.4% -> 58.4% -> 77.1%`) with `35–39/40` clean
+  executable Python programs, yet exact `@1` solves remain **`0 / 40`** across
+  all `Gemma 3` (`4B`, `12B`, `27B`) and `Qwen 3 14B` models before jumping
+  sharply to **`7/8` (1-call) / `13/14` (2-call)** on **`Gemma 4 31B dense`**.
+  Both model generation (`Gemma 4` vs `Gemma 3 27B`: `13/14` vs `0/0`) and
+  active capacity (`31B dense` vs `4B-active MoE`: `13/14` vs `2/2`, with MoEs
+  also suffering verbose truncation on `27/40` tasks) matter critically.
+- **Strategic takeaway:** small `4B–14B` non-reasoning LLMs cannot substitute
+  for symbolic/RL search on CPU (`0/40`), reinforcing that pure-CPU modules
+  (`modules` `44/47` + `program` RL `51/58` + `rules` `30/32` = **`91 / 100 @1`**
+  at zero LLM compute) are the true low-resource engine, while the frugal LLM
+  operating point is `Gemma 4 31B` at **`1–2` calls** run **only** on tasks left
+  unsolved by the CPU modules (`-25%` calls).
+
+---
+
+## 9. Next Research Directions
 
 1. **Multi-attempt / `pass@2` evaluation & hybrid fallback:** evaluate official
    ARC Prize 2-attempt (`pass@2`) scoring combining verified `agree` @1

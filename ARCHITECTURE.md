@@ -291,7 +291,7 @@ graph TD
   data["data (9)"]
   orchestration["orchestration (24)"]
   rl["rl (29)"]
-  scripts["scripts (34)"]
+  scripts["scripts (35)"]
   subsymbolic["subsymbolic (15)"]
   symbolic["symbolic (19)"]
   tests["tests (117)"]
@@ -304,13 +304,13 @@ graph TD
   orchestration -->|33| subsymbolic
   rl -->|32| symbolic
   tests -->|24| data
-  scripts -->|16| data
+  scripts -->|17| data
   tests -->|16| scripts
   rl -->|14| data
   orchestration -->|12| symbolic
-  scripts -->|11| symbolic
+  scripts -->|12| symbolic
+  scripts -->|11| orchestration
   orchestration -->|10| rl
-  scripts -->|10| orchestration
   scripts -->|10| subsymbolic
   orchestration -->|5| data
   data -->|3| rl
@@ -333,14 +333,14 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 17 |
+| `data.datasets.splits` | 18 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
 | `orchestration.blocks` | 3 |
 | `orchestration.configs` | 17 |
 | `orchestration.context` | 1 |
-| `orchestration.controlled_llm` | 2 |
+| `orchestration.controlled_llm` | 3 |
 | `orchestration.data_requests` | 3 |
 | `orchestration.elicit_trace_needs` | 1 |
 | `orchestration.feedback` | 4 |
@@ -387,9 +387,10 @@ graph TD
 | `rl.zero_shot_prior` | 6 |
 | `scripts.benchmark_summary` | 0 |
 | `scripts.check_invariants` | 0 |
+| `scripts.code_ablation_and_scaling` | 0 |
 | `scripts.compare_llm_arms` | 0 |
 | `scripts.compare_reward_approaches` | 2 |
-| `scripts.controlled_llm_eval` | 0 |
+| `scripts.controlled_llm_eval` | 1 |
 | `scripts.failure_probe` | 0 |
 | `scripts.feature_probe` | 0 |
 | `scripts.harvest_traces` | 0 |
@@ -438,7 +439,7 @@ graph TD
 | `symbolic.color_names` | 1 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 4 |
-| `symbolic.invariants` | 6 |
+| `symbolic.invariants` | 7 |
 | `symbolic.macro_bank` | 5 |
 | `symbolic.object_transitions` | 4 |
 | `symbolic.objects_analysis` | 21 |

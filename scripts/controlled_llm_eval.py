@@ -219,6 +219,7 @@ def evaluate_arms(
     use_patch: bool = True,
     residual_fn: Optional[Callable] = None,
     cascade: bool = False,
+    code_max_revisions: int = 2,
     workers: int = 1,
     clock=time.time,
 ) -> List[Dict[str, Any]]:
@@ -253,7 +254,7 @@ def evaluate_arms(
             if hours is not None and clock() - started > hours * 3600:
                 break
             residual = None
-            if arm in ("residual_controlled", "residual_code", "perception_code", "contrastive_code") and residual_fn is not None:
+            if arm in ("residual_controlled", "residual_code", "perception_code", "contrastive_code", "ir_bidirectional") and residual_fn is not None:
                 with res_lock:
                     has_it = task_id in residual_cache
                 if not has_it:
@@ -264,7 +265,7 @@ def evaluate_arms(
                     residual = residual_cache[task_id]
                 if cascade and arm in ("residual_controlled", "residual_code") and residual is None:
                     continue
-            cfg = ControlledConfig(arm=arm, use_patch=use_patch)
+            cfg = ControlledConfig(arm=arm, use_patch=use_patch, code_max_revisions=code_max_revisions)
             try:
                 res = run_controlled_protocol(pairs, test_in, ask_fn=ask_fn, config=cfg, residual=residual)
                 grades = grade_grid(res.grid, sol)
@@ -373,6 +374,8 @@ def main() -> int:
     parser.add_argument("--split", choices=["training", "evaluation"], default="evaluation")
     parser.add_argument("--tasks-file", default=None, help="JSON list or {task_id: tag} map")
     parser.add_argument("--arms", nargs="+", default=list(ARMS), choices=list(ARMS))
+    parser.add_argument("--max-revisions", type=int, default=2,
+                        help="max deterministic code revision calls (1 => max 2 total calls, 2 => max 3)")
     parser.add_argument("--cascade", action="store_true",
                         help="stop later arms once an earlier arm passes train_check, and skip residual arms when no RL prefix is found")
     parser.add_argument("--no-patch", action="store_true", help="disable sparse PATCH output format")
@@ -402,7 +405,7 @@ def main() -> int:
 
     task_ids, tags = load_task_list(args.dataset, args.split, args.tasks_file, args.limit, args.shard, args.shards)
     residual_fn = (build_residual_fn(args.prior, args.rl_seconds, zero_shot_prior=args.zero_shot_prior)
-                   if any(a in ("residual_controlled", "residual_code", "perception_code", "contrastive_code") for a in args.arms) else None)
+                   if any(a in ("residual_controlled", "residual_code", "perception_code", "contrastive_code", "ir_bidirectional") for a in args.arms) else None)
 
     module = None
     if args.base_url:
@@ -430,7 +433,8 @@ def main() -> int:
         evaluate_arms(
             args.dataset, args.split, task_ids, tags, args.arms, ask_fn, args.out,
             hours=args.hours, skip=args.skip, use_patch=not args.no_patch,
-            residual_fn=residual_fn, cascade=args.cascade, workers=args.workers,
+            residual_fn=residual_fn, cascade=args.cascade,
+            code_max_revisions=args.max_revisions, workers=args.workers,
         )
     finally:
         if module is not None:

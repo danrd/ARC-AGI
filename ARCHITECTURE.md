@@ -293,24 +293,24 @@ graph TD
   rl["rl (29)"]
   scripts["scripts (35)"]
   subsymbolic["subsymbolic (15)"]
-  symbolic["symbolic (19)"]
-  tests["tests (117)"]
+  symbolic["symbolic (20)"]
+  tests["tests (118)"]
   utils["utils (3)"]
   tests -->|149| rl
-  tests -->|52| symbolic
+  tests -->|53| symbolic
   tests -->|48| subsymbolic
   tests -->|46| orchestration
   scripts -->|37| rl
   orchestration -->|33| subsymbolic
   rl -->|32| symbolic
-  tests -->|24| data
+  tests -->|25| data
   scripts -->|17| data
   tests -->|16| scripts
   rl -->|14| data
-  orchestration -->|12| symbolic
+  orchestration -->|13| symbolic
+  orchestration -->|12| rl
   scripts -->|12| symbolic
   scripts -->|11| orchestration
-  orchestration -->|10| rl
   scripts -->|10| subsymbolic
   orchestration -->|5| data
   data -->|3| rl
@@ -333,7 +333,7 @@ graph TD
 | `data.configs.env_configs` | 18 |
 | `data.configs.rl_configs` | 15 |
 | `data.datasets.ARC.arc_dataset` | 4 |
-| `data.datasets.splits` | 18 |
+| `data.datasets.splits` | 19 |
 | `orchestration.__main__` | 0 |
 | `orchestration.assemble` | 3 |
 | `orchestration.bench` | 0 |
@@ -364,7 +364,7 @@ graph TD
 | `rl.arc_transformators` | 6 |
 | `rl.arc_world` | 5 |
 | `rl.callbacks` | 3 |
-| `rl.cellular_rl` | 2 |
+| `rl.cellular_rl` | 3 |
 | `rl.coordinate_search` | 4 |
 | `rl.copies` | 4 |
 | `rl.evaluation` | 5 |
@@ -376,7 +376,7 @@ graph TD
 | `rl.program_env` | 18 |
 | `rl.program_policy` | 7 |
 | `rl.program_search` | 17 |
-| `rl.reactive_policy` | 2 |
+| `rl.reactive_policy` | 3 |
 | `rl.rl_job` | 7 |
 | `rl.rl_module` | 9 |
 | `rl.search_hints` | 20 |
@@ -435,8 +435,9 @@ graph TD
 | `subsymbolic.subsymbolic_module` | 8 |
 | `subsymbolic.utils` | 12 |
 | `symbolic.analyzer` | 3 |
-| `symbolic.cell_features` | 9 |
+| `symbolic.cell_features` | 10 |
 | `symbolic.color_names` | 1 |
+| `symbolic.core_ir` | 2 |
 | `symbolic.findings` | 5 |
 | `symbolic.grid_transforms` | 4 |
 | `symbolic.invariants` | 7 |

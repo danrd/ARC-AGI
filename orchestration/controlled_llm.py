@@ -54,6 +54,8 @@ ARMS: Tuple[str, ...] = (
     "residual_code",
     "perception_code",
     "contrastive_code",
+    "ir_shared",
+    "ir_bidirectional",
 )
 
 AskFn = Callable[[str, int], str]
@@ -579,6 +581,7 @@ import json, collections, itertools, math, copy, heapq
 import numpy as np
 from scipy import ndimage
 from symbolic.cell_features import background
+from symbolic.core_ir import CORE_IR_NAMESPACE
 from symbolic.selectors import pieces_of
 
 payload = json.loads(sys.stdin.read())
@@ -592,6 +595,7 @@ ns = {
     "deque": collections.deque, "itertools": itertools, "math": math, "copy": copy, "heapq": heapq,
     "background": background, "pieces_of": pieces_of,
 }
+ns.update(CORE_IR_NAMESPACE)
 exec(code, ns, ns)
 fn = ns.get("transform")
 if not callable(fn):
@@ -658,6 +662,7 @@ class CodeExecResult:
     ok: bool
     all_exact: bool = False
     mean_acc: float = 0.0
+    train_grids: Optional[List[np.ndarray]] = None
     test_grid: Optional[np.ndarray] = None
     feedback: str = ""
     error: Optional[str] = None
@@ -715,6 +720,7 @@ def execute_transform_code(
         ok=True,
         all_exact=all_exact,
         mean_acc=float(np.mean(accs)) if accs else 0.0,
+        train_grids=train_preds,
         test_grid=test_pred,
         feedback="\n".join(fb_lines),
     )
@@ -905,6 +911,57 @@ def build_code_contrastive_prompt(
     )
 
 
+def build_ir_induce_prompt(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+    contract: str,
+    *,
+    rl_ir_starter: Optional[str] = None,
+    residual_note: Optional[str] = None,
+) -> str:
+    from symbolic.core_ir import CORE_IR_SPEC
+
+    starter_block = ""
+    if rl_ir_starter:
+        starter_block = (
+            "\n\nPartial Shared-IR starter program found by RL search (edit, keep, or extend it):\n"
+            f"```python\n{rl_ir_starter}\n```"
+        )
+    note = f"\nNote: {residual_note}\n" if (residual_note and not rl_ir_starter) else ""
+    return (
+        "Write a SHORT, general `def transform(grid: np.ndarray) -> np.ndarray:` using the Shared "
+        "Core-Knowledge IR primitives below (prefer high-level IR ops over manual BFS/flood-fill loops). "
+        "Do NOT hardcode example-specific coordinates or sizes."
+        f"{note}\n\nVerified facts across all examples:\n{contract}{starter_block}\n\n"
+        f"{CORE_IR_SPEC}\n\n"
+        f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
+        f"Test Input:\n{format_grid_compact(test_input)}\n\n"
+        "First state the rule in 2 short lines, then output a concise ```python``` block defining `def transform(grid):`."
+    )
+
+
+def build_ir_revise_prompt(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    test_input: np.ndarray,
+    contract: str,
+    previous_code: str,
+    exec_feedback: str,
+) -> str:
+    from symbolic.core_ir import CORE_IR_SPEC
+
+    return (
+        "Your previous Shared-IR `transform(grid)` failed deterministic verification on the training examples.\n\n"
+        f"Previous code:\n```python\n{previous_code[:2200]}\n```\n\n"
+        f"Exact deterministic test results:\n{exec_feedback}\n\n"
+        f"Verified facts:\n{contract}\n\n"
+        f"{CORE_IR_SPEC}\n\n"
+        f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
+        f"Test Input:\n{format_grid_compact(test_input)}\n\n"
+        "Fix the algorithmic bug cleanly using the Shared Core-Knowledge IR primitives (no hardcoding) "
+        "and output a single ```python``` block with the corrected `def transform(grid):`."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Protocol execution engine
 # ---------------------------------------------------------------------------
@@ -991,11 +1048,26 @@ def run_controlled_protocol(
     began = time.perf_counter()
     res = ControlledResult(arm=cfg.arm)
 
-    # Apply residual handoff only for `residual_controlled` / `residual_code` when a verified prefix is supplied.
+    # Apply residual handoff:
+    # - For `ir_bidirectional`, prefer exporting RL's shape prefix as editable Shared-IR code
+    #   on the ORIGINAL clean grids (true shared language!) instead of mutating grids opaquely.
+    # - For legacy residual arms (or non-exportable prefixes), hand over residual grids.
     active_pairs = [(np.asarray(i, dtype=int), np.asarray(o, dtype=int)) for i, o in pairs]
     active_test = np.asarray(test_input, dtype=int)
     residual_note: Optional[str] = None
-    if cfg.arm in ("residual_controlled", "residual_code", "perception_code", "contrastive_code") and residual is not None:
+    rl_ir_starter: Optional[str] = None
+    if cfg.arm == "ir_bidirectional" and residual is not None:
+        from symbolic.core_ir import rl_prefix_to_ir
+
+        rl_steps = residual.program[1:] if (residual.program and residual.program[0] == residual.transform) else residual.program
+        rl_ir_starter = rl_prefix_to_ir(residual.transform, rl_steps)
+        res.used_residual = True
+        res.residual_desc = " -> ".join(residual.program)
+        if rl_ir_starter is None:
+            active_pairs = residual.train_pairs
+            active_test = residual.test_input
+            residual_note = residual.description
+    elif cfg.arm in ("residual_controlled", "residual_code", "perception_code", "contrastive_code") and residual is not None:
         active_pairs = residual.train_pairs
         active_test = residual.test_input
         residual_note = residual.description
@@ -1033,20 +1105,28 @@ def run_controlled_protocol(
         res.seconds = round(time.perf_counter() - began, 2)
         return res
 
-    # ---- Arms E/F/G/H: verified Python code synthesis (`code_controlled`/`residual_code`/`perception_code`/`contrastive_code`) ----
-    if cfg.arm in ("code_controlled", "residual_code", "perception_code", "contrastive_code"):
+    # ---- Arms E..J: verified code / Shared-IR synthesis ----
+    if cfg.arm in ("code_controlled", "residual_code", "perception_code", "contrastive_code", "ir_shared", "ir_bidirectional"):
+        is_ir = cfg.arm in ("ir_shared", "ir_bidirectional")
         contract = format_invariants_contract(active_pairs, active_test, invariants=inv)
         perception_note = (
             format_object_perception(active_pairs, active_test)
             if cfg.arm in ("perception_code", "contrastive_code")
             else None
         )
-        prompt = build_code_induce_prompt(
-            active_pairs, active_test, contract,
-            residual_note=residual_note,
-            perception_note=perception_note if cfg.arm == "perception_code" else None,
-        )
+        if is_ir:
+            prompt = build_ir_induce_prompt(
+                active_pairs, active_test, contract,
+                rl_ir_starter=rl_ir_starter, residual_note=residual_note,
+            )
+        else:
+            prompt = build_code_induce_prompt(
+                active_pairs, active_test, contract,
+                residual_note=residual_note,
+                perception_note=perception_note if cfg.arm == "perception_code" else None,
+            )
         best_grid: Optional[np.ndarray] = None
+        best_train_grids: Optional[List[np.ndarray]] = None
         best_acc = -1.0
         best_exact = False
         best_inv_ok = False
@@ -1059,7 +1139,7 @@ def run_controlled_protocol(
 
         for attempt in range(1 + cfg.code_max_revisions):
             if attempt == 0:
-                stage = "code_induce"
+                stage = "ir_induce" if is_ir else "code_induce"
                 cur_prompt = prompt
             elif cfg.arm == "contrastive_code" and attempt == 1 and last_acc < 0.85:
                 stage = "code_contrastive_1"
@@ -1068,12 +1148,14 @@ def run_controlled_protocol(
                     last_code, last_feedback, last_acc,
                 )
             else:
-                stage = f"code_revise_{attempt}"
+                stage = (f"ir_revise_{attempt}" if is_ir else f"code_revise_{attempt}")
                 # For contrastive_code attempt >= 2, debug whichever branch scored highest
                 rev_code = best_code if (cfg.arm == "contrastive_code" and best_code) else last_code
                 rev_fb = best_feedback if (cfg.arm == "contrastive_code" and best_code) else last_feedback
-                cur_prompt = build_code_revise_prompt(
-                    active_pairs, active_test, contract, rev_code, rev_fb,
+                cur_prompt = (
+                    build_ir_revise_prompt(active_pairs, active_test, contract, rev_code, rev_fb)
+                    if is_ir
+                    else build_code_revise_prompt(active_pairs, active_test, contract, rev_code, rev_fb)
                 )
             reply, dt = call_llm(stage, cur_prompt, cfg.code_max_tokens)
             code = extract_python_code(reply)
@@ -1116,6 +1198,7 @@ def run_controlled_protocol(
                 best_score = (int(best_exact), int(best_inv_ok), best_acc)
                 if best_grid is None or score > best_score:
                     best_grid = exec_res.test_grid
+                    best_train_grids = exec_res.train_grids
                     best_acc = exec_res.mean_acc
                     best_exact = exec_res.all_exact
                     best_inv_ok = inv_ok
@@ -1125,8 +1208,58 @@ def run_controlled_protocol(
             if exec_res.all_exact and inv_ok:
                 break
 
+        # Direction 2 (LLM-IR -> CPU-RL completion): if `ir_bidirectional` produced a strong
+        # shape-exact partial IR program (`0.65 <= acc < 1.0`), let zero-training CPU RL
+        # (`cellular_rl` -> `reactive_policy`) finish the residual with strict LOO verification.
+        if (
+            cfg.arm == "ir_bidirectional"
+            and not (best_exact and best_inv_ok)
+            and best_grid is not None
+            and best_train_grids is not None
+            and best_acc >= 0.65
+            and all(m.shape == tgt.shape for m, (_, tgt) in zip(best_train_grids, active_pairs))
+        ):
+            res_pairs = [(m, tgt) for m, (_, tgt) in zip(best_train_grids, active_pairs)]
+            t_rl = time.perf_counter()
+            from rl.cellular_rl import solve_cellular_policy
+            from rl.reactive_policy import solve_reactive_policy
+
+            cf = solve_cellular_policy(res_pairs, best_grid, seconds=0.45, min_loo_rate=0.75)
+            completed_grid: Optional[np.ndarray] = None
+            comp_stage = ""
+            comp_desc = ""
+            if cf.verified and cf.test_grid is not None:
+                completed_grid = cf.test_grid
+                comp_stage = "rl_complete_cellular"
+                comp_desc = "; ".join(cf.program)
+            else:
+                rf = solve_reactive_policy(res_pairs, best_grid, seconds=1.2, min_loo_rate=0.75)
+                if rf.verified and rf.test_grid is not None:
+                    completed_grid = rf.test_grid
+                    comp_stage = "rl_complete_reactive"
+                    comp_desc = "; ".join(rf.program)
+            if completed_grid is not None:
+                viols = check(inv, active_test, completed_grid)
+                c_inv_ok = not any(v.severity == STRONG for v in viols)
+                res.trace.append(StepRecord(
+                    stage=comp_stage, prompt_chars=0, reply_chars=0,
+                    seconds=round(time.perf_counter() - t_rl, 2),
+                    outcome=f"ok=True exact=True acc=1.000 inv_ok={c_inv_ok}",
+                    reply_excerpt=comp_desc[:400],
+                ))
+                if c_inv_ok:
+                    best_grid = completed_grid
+                    best_exact = True
+                    best_acc = 1.0
+                    best_inv_ok = True
+                    best_inv_notes = [v.message for v in viols]
+                    res.used_residual = True
+                    res.residual_desc = (
+                        (res.residual_desc + " + " if res.residual_desc else "") + f"{comp_stage}: {comp_desc}"
+                    )
+
         res.grid = best_grid
-        res.parse_mode = "python" if best_grid is not None else None
+        res.parse_mode = ("core_ir" if is_ir else "python") if best_grid is not None else None
         res.train_check_passed = best_exact and best_inv_ok
         res.train_check_accuracy = round(max(best_acc, 0.0), 4)
         res.invariants_ok = best_inv_ok

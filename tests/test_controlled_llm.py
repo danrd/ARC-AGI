@@ -363,3 +363,54 @@ def test_perception_code_injects_object_transitions():
     assert cres.trace[1].stage == "code_contrastive_1"
     assert "FUNDAMENTALLY DIFFERENT" in c_prompts[1] and "Core Knowledge object perception:" in c_prompts[1]
 
+
+def test_ir_bidirectional_both_directions():
+    # Direction 1: RL exports clean Shared-IR starter (`tile(out, 2, 2)`) on ORIGINAL grids
+    p1 = (np.array([[1, 2], [3, 4]]), np.tile(np.array([[1, 2], [3, 4]]), (2, 2)))
+    te_in = np.array([[5, 6], [7, 8]])
+    te_out = np.tile(te_in, (2, 2))
+    prefix = ResidualPrefix(
+        transform="tile_2x2", program=["tile_2x2"], closeness=0.8,
+        train_pairs=[(p1[1], p1[1])], test_input=te_out, description="tiled",
+    )
+    prompts_1 = []
+
+    def ask_dir1(prompt: str, max_tokens: int) -> str:
+        prompts_1.append(prompt)
+        return "```python\ndef transform(grid):\n    return tile(grid, 2, 2)\n```"
+
+    r1 = run_controlled_protocol(
+        [p1], te_in, ask_fn=ask_dir1,
+        config=ControlledConfig(arm="ir_bidirectional", code_max_revisions=0), residual=prefix,
+    )
+    assert r1.train_check_passed and r1.parse_mode == "core_ir"
+    assert "tile(out, 2, 2)" in prompts_1[0]
+    assert r1.grid is not None and np.array_equal(r1.grid, te_out)
+
+    # Direction 2: LLM writes partial IR (crops room, leaves interior unfilled -> acc >= 0.65),
+    # CPU cellular RL closes the room flood-fill with strict LOO!
+    def make_pair(seed_col: int):
+        raw = np.zeros((9, 9), dtype=int)
+        raw[1:8, 1:8] = 0
+        raw[2:7, 2:7] = 5
+        raw[3:6, 3:6] = 0
+        raw[3, 3] = seed_col
+        tgt = raw[2:7, 2:7].copy()
+        tgt[1:4, 1:4] = seed_col
+        return raw, tgt
+
+    pairs2 = [make_pair(2), make_pair(3), make_pair(4)]
+    te2_in, te2_out = make_pair(8)
+
+    def ask_dir2(prompt: str, max_tokens: int) -> str:
+        # LLM only does the crop_content step (~68% acc, leaves flood-fill unfinished)
+        return "```python\ndef transform(grid):\n    return crop_content(grid)\n```"
+
+    r2 = run_controlled_protocol(
+        pairs2, te2_in, ask_fn=ask_dir2,
+        config=ControlledConfig(arm="ir_bidirectional", code_max_revisions=0),
+    )
+    assert r2.train_check_passed and r2.calls == 1
+    assert any(step.stage == "rl_complete_cellular" for step in r2.trace)
+    assert r2.grid is not None and np.array_equal(r2.grid, te2_out)
+

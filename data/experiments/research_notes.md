@@ -391,21 +391,112 @@ and `runs/code_scaling_40.jsonl`):
 
 ---
 
-## 9. Next Research Directions
+## 9. ARC-2 NumPy Complexity Audit & Shared Core-Knowledge IR (`RL ↔ LLM`)
 
-1. **Multi-attempt / `pass@2` evaluation & hybrid fallback:** evaluate official
-   ARC Prize 2-attempt (`pass@2`) scoring combining verified `agree` @1
-   (`138/151`, `91.4%` precision) with either a second independent source or
-   highest-`train_check_accuracy` parsed code fallback (`147/374` @1 already).
-2. **Paired-object / multi-step reactive RL (`d35bdbdc` & ARC-2 Stage 2→3):**
-   extend `rl/reactive_policy.py` with relational donor/target updates and
-   object-frame preservation on `diff-shape` tasks (keeping reference legends
-   observable during cropping).
-3. **Signature-gated `MacroBank` probing:** gate `_probe_program_macros` on
-   shape/colour-delta compatibility and cap probe time at `0.03s` so the
-   `1.31–1.40×` speedup comes with zero regressions on tight `2s` budgets.
-4. **Broadening `residual_code` RL→LLM handoff:** currently only `17 / 319`
-   (`5.3%`) of code-unsolved ARC-1 tasks triggered `residual_code` under
-   `min_closeness = 0.65, max_steps = 2`; feeding partial Stage-2 reactive
-   traces and lower-closeness shape-crop prefixes can unlock RL→LLM synergy on
-   far more hard ARC-1 and ARC-2 tasks.
+### 9.1 Empirical NumPy Token Complexity on ARC-2 (`N = 10` diverse evaluation tasks)
+
+Before introducing a shared intermediate language, we wrote verified pure `numpy`
++ `scipy.ndimage` reference solutions for 10 representative ARC-2 evaluation tasks
+(`aa4ec2a5`, `dbff022c`, `e3721c99`, `7b5033c1`, `20270e3b`, `28a6681f`,
+`d35bdbdc`, `dd6b8c4b`, `3dc255db`, `136b0064`) to measure true minimal code
+length vs realistic LLM generation length under a strict `1,000`-token ceiling:
+
+- **Stripped minimal `numpy + ndimage`:** median **`26.5` lines / `~300` tokens**
+  (range `19–41` lines, `~210–470` tokens).
+- **Realistic LLM output (`2`-line rule + comments + defensive checks):**
+  **`~660–1,375` tokens** — directly clipping the `1,000`-token ceiling on
+  multi-stage tasks (`aa4ec2a5`, `e3721c99`, `dbff022c`, `d35bdbdc`).
+- **Boilerplate anatomy:** `60–70%` of every raw NumPy solution repeats the same
+  6 perception/geometry operations (`bg`, connected-component extraction with
+  holes/shape descriptors, divider/panel splitting, hole filling & contours,
+  template/key-value matching, and collision-aware sliding/stamping).
+- **Shared Core-Knowledge IR (`symbolic/core_ir.py`):** collapses those recurring
+  idioms into ~18 Python-native composable operators (`bg`, `Obj`, `objects`,
+  `dividers`, `split_panels`, `join_panels`, `extract_kv`, `paint`, `erase`,
+  `fill_holes`, `contour`, `recolor_by_match`, `slide`, `stamp`, `flood_fill`,
+  `connect_aligned`, `crop_content`, `tile`, `rescale`) plus `rl_prefix_to_ir`.
+  Real ARC-2 tasks drop dramatically: `aa4ec2a5` = **8 lines** and `e3721c99` =
+  **5 lines** (100% verified on all train + test pairs in `tests/test_core_ir.py`).
+
+### 9.2 Live Frugal Bidirectional A/B (`Gemma 4 31B fp8`, `reasoning=False`, `max_calls=2`, strictly `@1`)
+
+We wired two new arms in `orchestration/controlled_llm.py` and evaluated them
+head-to-head against raw `code_controlled` on the exact same `fp8` endpoint and
+frugal `2`-call budget (`--max-revisions 1`, `--zero-shot-prior`):
+- `ir_shared`: LLM writes `transform(grid)` using `symbolic/core_ir.py`.
+- `ir_bidirectional`: adds **both** RL↔LLM directions:
+  1. **Direction 1 (`RL -> LLM`):** clean shape prefixes export as editable
+     Shared-IR starters via `rl_prefix_to_ir` on the original uncorrupted grids
+     (falling back to residual grids only when non-exportable).
+  2. **Direction 2 (`LLM -> CPU-RL`):** when LLM's best Shared-IR program gets
+     `0.65 <= train_acc < 1.0` with exact train shapes, its intermediate grids
+     are handed to zero-training CPU `solve_cellular_policy (0.45s)` →
+     `solve_reactive_policy (1.2s)` with strict LOO verification.
+
+**ARC-1 panel (`N = 24`, `data/experiments/runs/shared_ir_arc1_ab.jsonl`):**
+
+| Arm | Parsed | Shape OK | Inv OK | Mean Test Acc | Mean Train Acc | Verified `@1` (Solved/Passed) | Avg Reply (~tok) | Avg Sec |
+| --- | :---: | :---: | :---: | ---: | ---: | :---: | ---: | ---: |
+| `code_controlled` | `22/24` | `22/24` | `22/24` | `85.1%` | `85.3%` | **`10 / 10`** (`100%`) | `~976` | `12.6` |
+| `ir_shared` | `23/24` | `22/24` | `22/24` | `78.9%` | `81.6%` | `5 / 5` (`100%`) | **`~733` (`-25%`)** | **`10.4`** |
+| **`ir_bidirectional`** | **`24/24`** | **`24/24`** | **`24/24`** | **`86.3%`** | **`91.5%`** | `6 / 7` (`86%`) | `~872` (`-11%`) | `12.6` |
+
+**ARC-2 panel (`N = 20`, `data/experiments/runs/shared_ir_arc2_ab.jsonl`):**
+
+| Arm | Parsed | Shape OK | Inv OK | Mean Test Acc | Mean Train Acc | Verified `@1` (Solved/Passed) | Avg Reply (~tok) | Avg Sec |
+| --- | :---: | :---: | :---: | ---: | ---: | :---: | ---: | ---: |
+| `code_controlled` | `17/20` | `14/20` | `16/20` | `51.7%` | `62.4%` | `0 / 1` (`0%`) | `~1,388` | `18.0` |
+| `ir_shared` | `15/20` | `12/20` | `14/20` | `47.9%` | `47.8%` | `0 / 1` (`0%`) | **`~980` (`-29%`)** | **`12.8`** |
+| **`ir_bidirectional`** | **`18/20`** | **`15/20`** | **`17/20`** | **`61.3%`** | **`62.6%`** | `0 / 1` (`0%`) | **`~1,053` (`-24%`)** | `15.2` |
+
+**Key scientific findings:**
+
+1. **Token budget compression confirmed:** Shared IR cuts output length by
+   **`-25%` on ARC-1 (`976 → 733 tok`)** and **`-29%` on ARC-2 (`1,388 → 980 tok`)**,
+   bringing ARC-2 right back inside the `1,000`-token envelope.
+2. **Live `LLM -> CPU-RL` completion works end-to-end (`4 / 5 = 80%` exact `@1` solves):**
+   on ARC-1, Direction 2 fired **5 times** (`1` `rl_complete_cellular` + `4`
+   `rl_complete_reactive`) and produced **4 exact 100% test solves**:
+   - `84f2aca1`: **`code_controlled` failed (`98%`)** and `ir_shared` failed (`96%`);
+     LLM wrote a 10-line `objects` + `fill_holes` structural draft (`97.1%` train acc),
+     and CPU `reactive_policy` induced `((area_le_1)) -> recolor_5` on the residual →
+     **100% verified `@1` solve**.
+   - `009d5c81`: **`code_controlled` failed (`0%`, unparsed)**; solved by `ir_shared`
+     (2 calls) AND by `ir_bidirectional` via `rl_complete_reactive` after LLM's
+     1-call `96.8%` draft.
+   - `aa18de87`: LLM stuck at `74.4%` → CPU `cellular_rl` (`is_bg and between_EW_ray`)
+     completed to **100% verified `@1` solve**.
+   - `ae58858e`: LLM stuck at `92.2%` → CPU `reactive_policy` (`not area_le_3 -> recolor`)
+     completed to **100% verified `@1` solve**.
+   - Combined `code_controlled` + `ir_bidirectional` on ARC-1 panel rises from
+     `10/10` → **`12/13` verified (`+009d5c81`, `+84f2aca1`)**.
+3. **ARC-2 structural boost (`+9.6 pp` mean cell acc):** `ir_bidirectional` beat
+   both raw `numpy` (`51.7%`) and standalone `ir_shared` (`47.9%`), reaching
+   **`61.3%`** mean test accuracy with major per-task jumps (`31f7f899`: `19% → 90%`,
+   `4c3d4a41`: `79% → 98%`, `16de56c4`: `39% → 62%`, `3dc255db`: `71% → 91%`).
+4. **Honest friction uncovered in standalone `ir_shared` (`5/5` vs `10/10` on ARC-1):**
+   unfamiliar API return shapes — notably `split_panels(grid)` returning a 2D
+   grid `[[left, right]]` where LLM naturally indexed `panels[0], panels[1]`
+   (`d47aa2ff` `IndexError`, `93b4f4b3`, `136b0064`) — caused avoidable misses on
+   simple coordinate/panel tasks where raw `numpy` already has strong priors.
+
+---
+
+## 10. Next Research Directions
+
+1. **Attach Direction 2 (`LLM -> CPU-RL` completion) to `code_controlled` too:**
+   given the `4/5 (80%)` exact-solve rate of CPU `cellular_rl`/`reactive_policy`
+   on `65–98%` LLM intermediates, running the same `<1.6s` CPU finisher after
+   `code_controlled` captures its higher baseline (`10/10`) PLUS RL completion
+   without paying any extra LLM tokens.
+2. **Eliminate Shared-IR API friction (`split_panels` & `CORE_IR_SPEC`):**
+   add flat-panel unpacking (`panels_1d` or auto-1D when 1 row/col) and explicit
+   return-shape examples in `CORE_IR_SPEC`, then re-check the 4 ARC-1 misses
+   (`d47aa2ff`, `93b4f4b3`, `516b51b7`, `62b74c02`).
+3. **Full ARC-2 `ir_bidirectional` sweep (`N = 120`) + `code_controlled -> ir_bidirectional` cascade:**
+   use frugal 2-call `code_controlled` (with CPU-RL finisher) as Pass 1, and
+   `ir_bidirectional` only on Pass-1 misses.
+4. **Paired-object / multi-step reactive RL (`d35bdbdc` & ARC-2 Stage 2→3):**
+   extend `rl/reactive_policy.py` with relational donor/target updates so CPU RL
+   can close the remaining `90–98%` ARC-2 intermediates (`4c3d4a41`, `3dc255db`,
+   `31f7f899`).

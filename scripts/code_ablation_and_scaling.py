@@ -264,6 +264,8 @@ def main() -> int:
     parser.add_argument("--mode", choices=("ablation", "scaling"), required=True)
     parser.add_argument("--variant", default="lean_code_only", choices=ABLATION_VARIANTS,
                         help="prompt variant used in --mode scaling")
+    parser.add_argument("--models", nargs="*", default=None,
+                        help="optional override list of OpenRouter model IDs for --mode scaling")
     parser.add_argument("--max-calls", type=int, default=2)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--out", required=True)
@@ -296,9 +298,14 @@ def main() -> int:
             if (tid, "google/gemma-4-31b-it", var) not in done
         ]
     else:
+        selected = (
+            [(m, m, ["fp8"] if m == "google/gemma-4-31b-it" else None) for m in args.models]
+            if args.models
+            else list(SCALING_MODELS)
+        )
         jobs = [
             (tid, model, args.variant, quants)
-            for model, _, quants in SCALING_MODELS
+            for model, _, quants in selected
             for tid in task_ids
             if (tid, model, args.variant) not in done
         ]

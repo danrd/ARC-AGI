@@ -365,22 +365,29 @@ and `runs/code_scaling_40.jsonl`):
 | `qwen/qwen3-14b` | 14B dense (14B) | `39/40` | `4/40` | `58.4%` | `0 / 0` | `0 / 0` | `1 053` |
 | `qwen/qwen3-30b-a3b` | 30B MoE (3B act) | `17/40` | `27/40` | `32.6%` | `0 / 0` | `0 / 0` | `1 900` |
 | `google/gemma-4-26b-a4b` | 26B MoE (4B act) | `16/40` | `27/40` | `30.0%` | **`2 / 2`** | **`2 / 2`** | `1 826` |
+| `qwen/qwen3.5-9b` | 9B dense (9B) | `21/40` | `24/40` | `40.4%` | `0 / 0` | `0 / 1` | `1 734` |
+| `qwen/qwen3.8-27b` | 27B dense (27B) | `18/40` | `18/40` | `35.8%` | **`1 / 1`** | **`3 / 3`** | `1 623` |
+| **`qwen/qwen4-35b-a3b`** | **35B MoE (3B act)** | **`38/40`** | `4/40` | **`74.9%`** | `0 / 0` | **`4 / 4`** | **`1 029`** |
 | **`google/gemma-4-31b-it`** | **31B dense (31B)** | **`36/40`** | `6/40` | **`77.1%`** | **`7 / 8`** | **`13 / 14`** | **`1 132`** |
 
-- **Sharp capability phase transition:** `best_train_acc` scales smoothly across
-  models (`33.0% -> 45.7% -> 53.4% -> 58.4% -> 77.1%`) with `35–39/40` clean
-  executable Python programs, yet exact `@1` solves remain **`0 / 40`** across
-  all `Gemma 3` (`4B`, `12B`, `27B`) and `Qwen 3 14B` models before jumping
-  sharply to **`7/8` (1-call) / `13/14` (2-call)** on **`Gemma 4 31B dense`**.
-  Both model generation (`Gemma 4` vs `Gemma 3 27B`: `13/14` vs `0/0`) and
-  active capacity (`31B dense` vs `4B-active MoE`: `13/14` vs `2/2`, with MoEs
-  also suffering verbose truncation on `27/40` tasks) matter critically.
-- **Strategic takeaway:** small `4B–14B` non-reasoning LLMs cannot substitute
-  for symbolic/RL search on CPU (`0/40`), reinforcing that pure-CPU modules
-  (`modules` `44/47` + `program` RL `51/58` + `rules` `30/32` = **`91 / 100 @1`**
-  at zero LLM compute) are the true low-resource engine, while the frugal LLM
-  operating point is `Gemma 4 31B` at **`1–2` calls** run **only** on tasks left
-  unsolved by the CPU modules (`-25%` calls).
+- **Sharp capability phase transition (generation × active weights):**
+  - Across **10 models**, generation leap is dramatic: `Qwen 4 35B-A3B` (**only
+    3B active params**, `38/40` clean execution, `74.9%` train acc, `69.8%` test
+    cell acc, **`4/4 = 100%` verified @1** in `7.0s/task`) decisively beats
+    older `Gemma 3 27B dense` (`0/0`, `53.4%`), `Qwen 3 14B` (`0/0`, `58.4%`),
+    and `Qwen 3 30B-A3B` (`0/0`, `32.6%`) at **9× fewer active FLOPs**.
+  - However, exact `@1` algorithmic synthesis still scales sharply with active
+    capacity inside the newest generation: **`Gemma 4 31B dense`** (`31B`
+    active) solves **more than 3× as many tasks (`13 / 14` vs `4 / 4`)** as
+    `Qwen 4 35B-A3B` (`3B` active) and `Gemma 4 26B-A4B` (`4B` active, `2 / 2`).
+- **Strategic takeaway:** small `4B–14B` dense non-reasoning LLMs cannot
+  substitute for symbolic/RL search on CPU (`0/40`), while newest-generation
+  **3B-active MoE (`Qwen 4 35B-A3B`)** opens a genuine CPU-speed toe-hold
+  (`4/4` verified, `74.9%` train acc) — still ~3× behind `Gemma 4 31B dense`
+  (`13/14`). Pure-CPU modules (`modules` `44/47` + `program` RL `51/58` +
+  `rules` `30/32` = **`91 / 100 @1`** at zero LLM compute) remain the primary
+  low-resource engine, paired with `Gemma 4 31B` (`1–2` calls) only on
+  CPU-unsolved tasks (`-25%` calls).
 
 ---
 

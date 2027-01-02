@@ -414,3 +414,37 @@ def test_ir_bidirectional_both_directions():
     assert any(step.stage == "rl_complete_cellular" for step in r2.trace)
     assert r2.grid is not None and np.array_equal(r2.grid, te2_out)
 
+
+def test_code_rl_complete_restores_overwritten_input_marker():
+    """`code_rl_complete` runs standard NumPy prompt + input-aware CPU-RL finisher (0 extra LLM calls)."""
+    def make_case(border_col: int):
+        orig = np.zeros((7, 7), dtype=int)
+        orig[1:6, 1:6] = border_col
+        orig[2:5, 2:5] = 0
+        orig[3, 3] = 2  # protected seed marker
+        tgt = orig.copy()
+        tgt[2:5, 2:5] = 8
+        tgt[3, 3] = 2
+        return orig, tgt
+
+    pairs = [make_case(1), make_case(3), make_case(4)]
+    te_in, te_out = make_case(5)
+
+    def ask_overpaint(prompt: str, max_tokens: int) -> str:
+        return (
+            "```python\n"
+            "def transform(grid):\n"
+            "    out = grid.copy()\n"
+            "    out[2:5, 2:5] = 8\n"
+            "    return out\n"
+            "```"
+        )
+
+    res = run_controlled_protocol(
+        pairs, te_in, ask_fn=ask_overpaint,
+        config=ControlledConfig(arm="code_rl_complete", code_max_revisions=0),
+    )
+    assert res.train_check_passed and res.calls == 1 and res.parse_mode == "python"
+    assert any(step.stage == "rl_complete_cellular" for step in res.trace)
+    assert res.grid is not None and np.array_equal(res.grid, te_out)
+

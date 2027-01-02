@@ -103,6 +103,27 @@ def test_core_ir_panels_kv_slide_flood_connect_and_rl_export():
     assert tile(np.array([[1]]), 2, 3).shape == (2, 3)
     assert rescale(np.array([[1, 2]]), 2, 2).shape == (2, 4)
 
+    # 4. 1D split_panels (flat list[grid]) + join_panels 1D round-trip + Obj equality/hash safety
+    g1d = np.zeros((3, 7), dtype=int)
+    g1d[:, 3] = 5
+    g1d[1, 1] = 2
+    g1d[1, 5] = 4
+    p1d = split_panels(g1d)
+    assert len(p1d) == 2 and isinstance(p1d[0], np.ndarray)
+    assert np.array_equal(join_panels(p1d, divider_color=5), g1d)
+
+    g1v = np.zeros((7, 3), dtype=int)
+    g1v[3, :] = 5
+    g1v[1, 1] = 2
+    g1v[5, 1] = 4
+    pv = split_panels(g1v)
+    assert len(pv) == 2 and isinstance(pv[0], np.ndarray)
+    assert np.array_equal(join_panels(pv, divider_color=5, axis=0), g1v)
+
+    objs = objects(g1d, ignore_dividers=True)
+    assert len(objs) == 2 and objs[0] == objs[0] and objs[0] != objs[1] and len(set(objs)) == 2
+    assert rl_prefix_to_ir("tile_2x2", []) is not None
+
     # 4. RL -> IR export produces valid Python IR code
     code = rl_prefix_to_ir("tile_3x3", ["yellow_stroke_gap_down"])
     assert code is not None and "tile(out, 3, 3)" in code and "def transform(grid):" in code

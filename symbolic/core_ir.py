@@ -34,7 +34,7 @@ def bg(grid: np.ndarray) -> int:
     return _background(np.asarray(grid, dtype=int))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Obj:
     """Rich Core Knowledge connected-component object on a grid."""
     mask: np.ndarray          # (H, W) bool mask of object cells
@@ -51,6 +51,17 @@ class Obj:
     is_divider: bool          # grid-spanning thin/hollow bar touching >= 2 edges
     touches_edge: bool        # touches any grid border
     subgrid: np.ndarray       # cropped bounding box grid
+
+    def _identity_key(self) -> Tuple[int, int, int, int, int, bytes]:
+        return (self.r0, self.r1, self.c0, self.c1, self.color, self.mask.tobytes())
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Obj):
+            return NotImplemented
+        return self._identity_key() == other._identity_key()
+
+    def __hash__(self) -> int:
+        return hash(self._identity_key())
 
     @property
     def h(self) -> int:
@@ -158,8 +169,17 @@ def dividers(grid: np.ndarray, bg_col: Optional[int] = None) -> Tuple[Optional[i
     return None, [], []
 
 
-def split_panels(grid: np.ndarray, bg_col: Optional[int] = None) -> List[List[np.ndarray]]:
-    """Split `grid` along interior divider lines into a 2D list of sub-panel grids."""
+def split_panels(
+    grid: np.ndarray,
+    bg_col: Optional[int] = None,
+    keep_2d: bool = False,
+) -> Union[List[np.ndarray], List[List[np.ndarray]]]:
+    """Split `grid` along interior divider lines into sub-panel grids.
+
+    Returns a flat 1D `list[np.ndarray]` when split along a single axis (e.g.
+    `left, right = split_panels(grid)` or `top, bottom = split_panels(grid)`),
+    and a 2D `list[list[np.ndarray]]` when split along both axes (or `keep_2d=True`).
+    """
     arr = np.asarray(grid, dtype=int)
     h, w = arr.shape
     _, r_div, c_div = dividers(arr, bg_col=bg_col)
@@ -167,18 +187,51 @@ def split_panels(grid: np.ndarray, bg_col: Optional[int] = None) -> List[List[np
     c_bounds = [-1, *c_div, w]
     rs = [(r_bounds[i] + 1, r_bounds[i + 1]) for i in range(len(r_bounds) - 1) if r_bounds[i + 1] > r_bounds[i] + 1]
     cs = [(c_bounds[i] + 1, c_bounds[i + 1]) for i in range(len(c_bounds) - 1) if c_bounds[i + 1] > c_bounds[i] + 1]
-    return [[arr[r0:r1, c0:c1].copy() for c0, c1 in cs] for r0, r1 in rs]
+    grid_2d = [[arr[r0:r1, c0:c1].copy() for c0, c1 in cs] for r0, r1 in rs]
+    if keep_2d:
+        return grid_2d
+    if len(rs) == 1:
+        return grid_2d[0]
+    if len(cs) == 1:
+        return [row[0] for row in grid_2d]
+    return grid_2d
 
 
-def join_panels(panels: Sequence[Sequence[np.ndarray]], divider_color: Optional[int] = None) -> np.ndarray:
-    """Reassemble a 2D list of sub-panel grids, optionally separated by 1-cell divider lines."""
+def join_panels(
+    panels: Sequence[Any],
+    divider_color: Optional[int] = None,
+    axis: Optional[int] = None,
+) -> np.ndarray:
+    """Reassemble either a 1D `list[grid]` or 2D `list[list[grid]]` of sub-panels,
+    optionally separated by 1-cell divider lines."""
+    if not panels:
+        return np.zeros((0, 0), dtype=int)
+    first = panels[0]
+    is_1d = isinstance(first, np.ndarray) and first.ndim == 2
+    if not is_1d and not isinstance(first, (list, tuple)):
+        is_1d = np.asarray(first).ndim == 2
+    elif not is_1d and isinstance(first, (list, tuple)) and first:
+        # Handle list-of-lists-of-ints (a single 2D grid inside a 1D list of grids)
+        inner = first[0]
+        if isinstance(inner, (list, tuple)) and inner and isinstance(inner[0], (int, np.integer)):
+            is_1d = True
+
+    if is_1d:
+        arrs = [np.asarray(p, dtype=int) for p in panels]
+        if axis == 0 or (axis is None and len({a.shape[0] for a in arrs}) > 1 and len({a.shape[1] for a in arrs}) == 1):
+            grid_2d: List[List[np.ndarray]] = [[a] for a in arrs]
+        else:
+            grid_2d = [arrs]
+    else:
+        grid_2d = [[np.asarray(p, dtype=int) for p in row] for row in panels]
+
     rows_out = []
-    for r_idx, row in enumerate(panels):
+    for r_idx, row in enumerate(grid_2d):
         row_blocks = []
         for c_idx, p in enumerate(row):
             if c_idx > 0 and divider_color is not None:
                 row_blocks.append(np.full((p.shape[0], 1), int(divider_color), dtype=int))
-            row_blocks.append(np.asarray(p, dtype=int))
+            row_blocks.append(p)
         row_arr = np.concatenate(row_blocks, axis=1)
         if r_idx > 0 and divider_color is not None:
             rows_out.append(np.full((1, row_arr.shape[1]), int(divider_color), dtype=int))
@@ -420,6 +473,8 @@ def connect_aligned(grid: np.ndarray, bg_col: Optional[int] = None) -> np.ndarra
 def crop_content(grid: np.ndarray, bg_col: Optional[int] = None) -> np.ndarray:
     """Crop `grid` tightly to the bounding box of all non-background cells."""
     arr = np.asarray(grid, dtype=int)
+    if arr.ndim != 2 or arr.size == 0:
+        return arr.copy()
     b = bg(arr) if bg_col is None else int(bg_col)
     rs, cs = np.nonzero(arr != b)
     if rs.size == 0:
@@ -483,13 +538,15 @@ def rl_prefix_to_ir(transform_name: Optional[str], rl_steps: Sequence[str]) -> O
     return "\n".join(expr_lines)
 
 
-#: Concise Shared Core-Knowledge IR specification for LLM prompts (~160 tokens).
+#: Concise Shared Core-Knowledge IR specification for LLM prompts (~175 tokens).
 CORE_IR_SPEC: str = (
     "Pre-imported Shared Core-Knowledge IR (`np`, `ndimage`, `Counter`, `defaultdict`, `deque` also available):\n"
     "- `bg(grid) -> int`, `objects(grid, bg_col=None, conn=8, same_color=True, ignore_dividers=False) -> list[Obj]`\n"
-    "  `Obj` attrs: `.mask`, `.color`, `.colors`, `.size`, `.r0/.r1/.c0/.c1`, `.h`, `.w`, `.box`, `.holes`, `.hole_mask`, `.contour_mask`, `.is_divider`, `.touches_edge`, `.subgrid`\n"
-    "- `dividers(grid) -> (col, rows, cols)`, `split_panels(grid) -> 2D list`, `join_panels(panels, divider_color)`, `extract_kv(grid) -> dict[int,int]`\n"
-    "- `paint(grid, obj_or_mask, col)`, `erase(grid, obj_or_mask)`, `fill_holes(grid, obj, col)`, `contour(grid, obj, col)`\n"
+    "  `Obj` attrs: `.mask` (2D bool), `.color` (int), `.colors` (tuple[int]), `.size` (int), `.r0/.r1/.c0/.c1`, `.h`, `.w`, `.box`, "
+    "`.holes` (int count, NOT a list!), `.hole_mask` (2D bool), `.contour_mask` (2D bool), `.is_divider`, `.touches_edge`, `.subgrid`\n"
+    "- `dividers(grid) -> (col, rows, cols)`, `split_panels(grid) -> list[grid]` (1D if split on 1 axis, 2D `list[list[grid]]` if both), "
+    "`join_panels(panels, divider_color=None, axis=None)`, `extract_kv(grid) -> dict[int,int]`\n"
+    "- `paint(grid, obj_or_mask, col)`, `erase(grid, obj_or_mask)`, `fill_holes(grid, obj, col)`, `contour(grid, obj, col)` (pure: assign `out = paint(out, ...)`!)\n"
     "- `recolor_by_match(grid, targets, refs, key='holes'|'shape'|'area', erase_unmatched=False)`\n"
     "- `slide(grid, obj, 'N'|'S'|'E'|'W'|'dock')`, `stamp(grid, patch, top, left, transparent=None)`\n"
     "- `flood_fill(grid, wall=None, conn=4)`, `connect_aligned(grid)`, `crop_content(grid)`, `tile(grid, ry, rx)`, `rescale(grid, sy, sx)`"

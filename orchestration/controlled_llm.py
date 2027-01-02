@@ -51,6 +51,7 @@ ARMS: Tuple[str, ...] = (
     "controlled_full",
     "residual_controlled",
     "code_controlled",
+    "code_rl_complete",
     "residual_code",
     "perception_code",
     "contrastive_code",
@@ -936,7 +937,8 @@ def build_ir_induce_prompt(
         f"{CORE_IR_SPEC}\n\n"
         f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
         f"Test Input:\n{format_grid_compact(test_input)}\n\n"
-        "First state the rule in 2 short lines, then output a concise ```python``` block defining `def transform(grid):`."
+        "First state the rule in 2 short lines OUTSIDE the code block, then output a concise ```python``` block "
+        "defining `def transform(grid):` (no multi-line docstrings inside the function)."
     )
 
 
@@ -957,8 +959,8 @@ def build_ir_revise_prompt(
         f"{CORE_IR_SPEC}\n\n"
         f"{_render_examples(pairs, with_col_ruler=False, include_sparse_diffs=False)}\n\n"
         f"Test Input:\n{format_grid_compact(test_input)}\n\n"
-        "Fix the algorithmic bug cleanly using the Shared Core-Knowledge IR primitives (no hardcoding) "
-        "and output a single ```python``` block with the corrected `def transform(grid):`."
+        "First state the bug fix in 2 short lines OUTSIDE the code block, then output a single concise ```python``` "
+        "block with the corrected `def transform(grid):` (no hardcoding, no multi-line docstrings inside the function)."
     )
 
 
@@ -1105,8 +1107,16 @@ def run_controlled_protocol(
         res.seconds = round(time.perf_counter() - began, 2)
         return res
 
-    # ---- Arms E..J: verified code / Shared-IR synthesis ----
-    if cfg.arm in ("code_controlled", "residual_code", "perception_code", "contrastive_code", "ir_shared", "ir_bidirectional"):
+    # ---- Arms E..K: verified code / Shared-IR synthesis ----
+    if cfg.arm in (
+        "code_controlled",
+        "code_rl_complete",
+        "residual_code",
+        "perception_code",
+        "contrastive_code",
+        "ir_shared",
+        "ir_bidirectional",
+    ):
         is_ir = cfg.arm in ("ir_shared", "ir_bidirectional")
         contract = format_invariants_contract(active_pairs, active_test, invariants=inv)
         perception_note = (
@@ -1208,11 +1218,12 @@ def run_controlled_protocol(
             if exec_res.all_exact and inv_ok:
                 break
 
-        # Direction 2 (LLM-IR -> CPU-RL completion): if `ir_bidirectional` produced a strong
-        # shape-exact partial IR program (`0.65 <= acc < 1.0`), let zero-training CPU RL
-        # (`cellular_rl` -> `reactive_policy`) finish the residual with strict LOO verification.
+        # Direction 2 (LLM -> CPU-RL completion): if `code_rl_complete` or `ir_bidirectional`
+        # produced a strong shape-exact partial program (`0.65 <= acc < 1.0`), let zero-training
+        # CPU RL (`cellular_rl` with input-preservation -> `reactive_policy`) finish the residual
+        # with strict LOO verification (zero extra LLM tokens).
         if (
-            cfg.arm == "ir_bidirectional"
+            cfg.arm in ("code_rl_complete", "ir_bidirectional")
             and not (best_exact and best_inv_ok)
             and best_grid is not None
             and best_train_grids is not None
@@ -1220,11 +1231,15 @@ def run_controlled_protocol(
             and all(m.shape == tgt.shape for m, (_, tgt) in zip(best_train_grids, active_pairs))
         ):
             res_pairs = [(m, tgt) for m, (_, tgt) in zip(best_train_grids, active_pairs)]
+            orig_ins = [inp for inp, _ in active_pairs]
             t_rl = time.perf_counter()
             from rl.cellular_rl import solve_cellular_policy
             from rl.reactive_policy import solve_reactive_policy
 
-            cf = solve_cellular_policy(res_pairs, best_grid, seconds=0.45, min_loo_rate=0.75)
+            cf = solve_cellular_policy(
+                res_pairs, best_grid, seconds=0.55, min_loo_rate=0.75,
+                orig_inputs=orig_ins, orig_test=active_test,
+            )
             completed_grid: Optional[np.ndarray] = None
             comp_stage = ""
             comp_desc = ""

@@ -480,23 +480,79 @@ frugal `2`-call budget (`--max-revisions 1`, `--zero-shot-prior`):
    (`d47aa2ff` `IndexError`, `93b4f4b3`, `136b0064`) — caused avoidable misses on
    simple coordinate/panel tasks where raw `numpy` already has strong priors.
 
+### 9.3 v2 Core-IR API Polish, `code_rl_complete` & Input-Aware CPU-RL (`restore_orig`)
+
+Forensic replay of all v1 errors exposed 5 mechanical bugs/frictions:
+1. `Obj` auto-generated `__eq__` crashed on `np.ndarray` comparisons (`93b4f4b3`,
+   `d37a1ef5`, `31f7f899`) → fixed with explicit identity `__eq__`/`__hash__`.
+2. `split_panels` returned 2D `[[L, R]]` on 1-axis splits & `join_panels` raised
+   `AxisError` on 1D lists (`d47aa2ff`, `4c3d4a41`, `136b0064`, `78332cb0`) →
+   auto-1D `split_panels` + auto-1D/2D `join_panels`.
+3. `obj.holes` (`int`) was iterated or passed to `len()` (`00dbd492`, `551d5bf1`,
+   `aa4ec2a5`, `8f215267`) → clarified `.holes (int count, NOT a list!)` in `CORE_IR_SPEC`.
+4. Revision prompt allowed multi-line `"""..."""` docstrings inside `def transform`,
+   causing 7 truncation `SyntaxError`s → moved 2-line explanation outside code block.
+5. **Input-aware `cellular_rl` (`orig_inputs` / `restore_orig`):** upstream LLM drafts
+   frequently over-painted protected input markers (e.g. `00dbd492` centre dots).
+   Exposing `orig_inputs` adds `restore_orig` + `changed_from_orig` / `orig_is_bg` /
+   `orig_is_fg` / `orig_col==c` under strict LOO verification (offline check on v1
+   immediately solved `00dbd492` at `4/4` LOO with `0` false positives across all 44 tasks).
+   We also added arm **`code_rl_complete`** (raw NumPy `code_controlled` + `<1.6s`
+   input-aware CPU-RL finisher, zero extra LLM tokens).
+
+**Live v2 A/B (`Gemma 4 31B fp8`, `reasoning=False`, `max_calls=2`, strictly `@1`):**
+
+*ARC-1 panel (`N = 24`, `data/experiments/runs/shared_ir_v2_arc1_ab.jsonl`):*
+
+| Arm | Parsed | Shape OK | Inv OK | Mean Test Acc | Mean Train Acc | Verified `@1` (Solved/Passed) | Avg Reply (~tok) | Avg Sec |
+| --- | :---: | :---: | :---: | ---: | ---: | :---: | ---: | ---: |
+| `code_rl_complete` | `22/24` | `22/24` | `22/24` | `83.4%` | `84.1%` | **`9 / 9`** (`100%`) | `~1,010` | `13.2` |
+| `ir_shared` (v2) | **`24/24`** | **`24/24`** | **`24/24`** | `80.5%` | `83.8%` | `3 / 3` (`100%`) | **`~597` (`-41%`)** | **`8.8`** |
+| **`ir_bidirectional` (v2)** | **`24/24`** | **`24/24`** | **`24/24`** | **`85.8%`** | **`91.2%`** | **`6 / 6`** (`100%`) | **`~580` (`-43%`)** | `9.0` |
+
+*ARC-2 panel (`N = 20`, `data/experiments/runs/shared_ir_v2_arc2_ab.jsonl`):*
+
+| Arm | Parsed | Shape OK | Inv OK | Mean Test Acc | Mean Train Acc | Verified `@1` (Solved/Passed) | Avg Reply (~tok) | Avg Sec |
+| --- | :---: | :---: | :---: | ---: | ---: | :---: | ---: | ---: |
+| `code_rl_complete` | `16/20` | `14/20` | `15/20` | `48.7%` | `51.7%` | `0 / 0` | `~1,520` | `18.0` |
+| `ir_shared` (v2) | **`20/20`** | **`16/20`** | **`19/20`** | **`60.8%`** (`+12.1 pp`) | **`66.8%`** | `0 / 1` (`0%`) | **`~770` (`-49%`)** | `10.7` |
+| **`ir_bidirectional` (v2)** | `19/20` | `15/20` | **`19/20`** | **`61.5%`** (`+12.8 pp`) | `66.4%` | **`1 / 2`** (`50%`, **`+aa4ec2a5`**) | **`~715` (`-53%`)** | **`10.6`** |
+
+**Key v2 takeaways:**
+- **API & docstring polish cut output tokens in half and pushed validity to ~100%:**
+  `ir_shared` jumped on ARC-2 from `15/20 → 20/20` Parsed, `47.9% → 60.8%` Mean
+  Test Acc (`+12.9 pp`), and dropped output tokens by **`-49%` (`1,520 → 770`)**;
+  `ir_bidirectional` cut ARC-2 tokens by **`-53%` (`1,520 → 715`)** and nearly
+  doubled speed (`18.0s → 10.6s`). On ARC-1 both IR arms hit **`24/24` Parsed /
+  Shape OK / Inv OK** with **`100%` calibration** (`3/3`, `6/6`, `9/9`).
+- **Live `LLM → CPU-RL` completion hit `4 / 4` (`100%`) exact `@1` solves across v2:**
+  - `ARC-1 fc754716 [ir_bidirectional]`: our new input-aware predicate fired live —
+    `((not changed_from_orig)) -> paint_0` (`rl_complete_cellular`) cleared the
+    leftover input marker LLM forgot to erase → **100% verified `@1`**.
+  - `ARC-1 84f2aca1` (solved in **both** `code_rl_complete` and `ir_bidirectional`):
+    `rl_complete_reactive` closed the `97.5%` structural draft → **100% verified `@1`**.
+  - `ARC-2 aa4ec2a5 [ir_bidirectional]`: **first frugal 2-call verified `@1` ARC-2
+    panel solve** (`rl_complete_reactive` in `0.86s`; honestly note LLM wrote
+    `paint(res, ...)` without assigning `res = paint(...)`, leaving `grid.copy()` at
+    `71.2%` so CPU `reactive_policy` closed it directly — highlighting one last
+    `CORE_IR_SPEC` hint: explicitly remind LLM that IR ops are pure and return a
+    new grid).
+  - Combined `code_rl_complete` + `ir_bidirectional` on ARC-1 v2 reaches
+    **`10 / 10` (`100%`)** verified (`ir_bidirectional` adds `32e9702f` via RL→LLM).
+
 ---
 
 ## 10. Next Research Directions
 
-1. **Attach Direction 2 (`LLM -> CPU-RL` completion) to `code_controlled` too:**
-   given the `4/5 (80%)` exact-solve rate of CPU `cellular_rl`/`reactive_policy`
-   on `65–98%` LLM intermediates, running the same `<1.6s` CPU finisher after
-   `code_controlled` captures its higher baseline (`10/10`) PLUS RL completion
-   without paying any extra LLM tokens.
-2. **Eliminate Shared-IR API friction (`split_panels` & `CORE_IR_SPEC`):**
-   add flat-panel unpacking (`panels_1d` or auto-1D when 1 row/col) and explicit
-   return-shape examples in `CORE_IR_SPEC`, then re-check the 4 ARC-1 misses
-   (`d47aa2ff`, `93b4f4b3`, `516b51b7`, `62b74c02`).
-3. **Full ARC-2 `ir_bidirectional` sweep (`N = 120`) + `code_controlled -> ir_bidirectional` cascade:**
-   use frugal 2-call `code_controlled` (with CPU-RL finisher) as Pass 1, and
-   `ir_bidirectional` only on Pass-1 misses.
-4. **Paired-object / multi-step reactive RL (`d35bdbdc` & ARC-2 Stage 2→3):**
+1. **Pure-return reminder in `CORE_IR_SPEC` & `code_rl_complete -> ir_bidirectional` full ARC-2 cascade (`N = 120`):**
+   add explicit `g = paint(g, ...)` pure-function note in `CORE_IR_SPEC` and run a
+   frugal 2-call cascade (`code_rl_complete` Pass 1 → `ir_bidirectional` Pass 2 on
+   misses) across all 120 ARC-2 evaluation tasks.
+2. **Object-level input-aware `reactive_policy`:** extend `orig_inputs` awareness
+   (which unlocked `00dbd492` and `fc754716` in `cellular_rl`) to object-level
+   `reactive_policy` so over-recolored objects (`97d7923e`) can be selectively
+   restored by relational object predicates.
+3. **Paired-object / multi-step reactive RL (`d35bdbdc` & ARC-2 Stage 2→3):**
    extend `rl/reactive_policy.py` with relational donor/target updates so CPU RL
    can close the remaining `90–98%` ARC-2 intermediates (`4c3d4a41`, `3dc255db`,
    `31f7f899`).

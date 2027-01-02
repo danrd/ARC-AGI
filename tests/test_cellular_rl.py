@@ -62,3 +62,32 @@ def test_cellular_rl_collinear_ray_bridge_and_program_rl_integration():
     assert out["rl_verified"] is True
     assert out["module_results"]["stage"] == "cellular_policy"
     assert out["solution"] is not None and np.array_equal(out["solution"], te_out)
+
+
+def test_cellular_rl_input_aware_restore_orig_guard():
+    """Input-aware residual completion restores protected original dots overwritten by an LLM draft."""
+    def make_case(fill_col: int):
+        orig = np.zeros((7, 7), dtype=int)
+        orig[1:6, 1:6] = 2
+        orig[2:5, 2:5] = 0
+        orig[3, 3] = 2  # protected centre dot!
+        # Upstream LLM filled entire interior, accidentally overwriting centre dot `2`
+        mid = orig.copy()
+        mid[2:5, 2:5] = fill_col
+        tgt = mid.copy()
+        tgt[3, 3] = 2
+        return orig, mid, tgt
+
+    cases = [make_case(8), make_case(4), make_case(3)]
+    te_orig, te_mid, te_tgt = make_case(6)
+    res = solve_cellular_policy(
+        [(m, y) for _, m, y in cases],
+        te_mid,
+        seconds=1.0,
+        min_loo_rate=1.0,
+        orig_inputs=[x for x, _, _ in cases],
+        orig_test=te_orig,
+    )
+    assert res.solved and res.verified and res.loo_rate == 1.0
+    assert any("restore_orig" in step for step in res.program)
+    assert res.test_grid is not None and np.array_equal(res.test_grid, te_tgt)

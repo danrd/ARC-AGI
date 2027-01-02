@@ -128,9 +128,21 @@ def _ray_nearest(grid: np.ndarray, bg: int, dr: int, dc: int) -> np.ndarray:
     return out
 
 
-def compute_cell_action_values(grid: np.ndarray, bg: int, action: str) -> np.ndarray:
+def compute_cell_action_values(
+    grid: np.ndarray,
+    bg: int,
+    action: str,
+    orig: Optional[np.ndarray] = None,
+) -> np.ndarray:
     """Return `(H, W)` int array of proposed target colour per cell (or `-1` if invalid/no-op)."""
     h, w = grid.shape
+    if action == "restore_orig":
+        if orig is None or orig.shape != grid.shape:
+            return np.full((h, w), -1, dtype=np.int16)
+        out = orig.astype(np.int16, copy=True)
+        out[grid == orig] = -1
+        return out
+
     if action.startswith("paint_"):
         col = int(action.split("_")[1])
         out = np.full((h, w), col, dtype=np.int16)
@@ -217,6 +229,7 @@ def cell_predicates(
     grid: np.ndarray,
     bg: int,
     active_cols: Sequence[int],
+    orig: Optional[np.ndarray] = None,
 ) -> Dict[str, np.ndarray]:
     """Compute vectorized `(H, W)` boolean Core Knowledge cell predicates."""
     h, w = grid.shape
@@ -289,6 +302,18 @@ def cell_predicates(
         for d in DIRS_4:
             preds[f"nb_{d}_c{c}"] = (nbs[d] == c)
 
+    if orig is not None and orig.shape == grid.shape:
+        obg = background_of(orig)
+        onbs4 = [_shift_grid(orig, dr, dc) for dr, dc in (DIRS_8[d] for d in DIRS_4)]
+        ofg4 = sum((nb >= 0) & (nb != obg) for nb in onbs4)
+        preds["changed_from_orig"] = (grid != orig)
+        preds["orig_is_bg"] = (orig == obg)
+        preds["orig_is_fg"] = (orig != obg)
+        preds["orig_n4_fg_eq_0"] = (ofg4 == 0)
+        preds["orig_n4_fg_ge_1"] = (ofg4 >= 1)
+        for c in active_cols:
+            preds[f"orig_col=={c}"] = (orig == c)
+
     return preds
 
 
@@ -341,20 +366,21 @@ def run_cellular_rules(
     inp: np.ndarray,
     active_cols: Sequence[int],
     max_steps: int = 32,
+    orig: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, int]:
     """Run synchronous local cellular rules until fixed point (or `max_steps`)."""
     bg = background_of(inp)
     cur = np.asarray(inp, dtype=int).copy()
     visited = {cur.tobytes()}
     for step in range(max_steps):
-        preds = cell_predicates(cur, bg, active_cols)
+        preds = cell_predicates(cur, bg, active_cols, orig=orig)
         nxt = cur.copy()
         written = np.zeros(cur.shape, dtype=bool)
         for rule in rules:
             mask = rule.match_mask(preds, cur.shape) & (~written)
             if not mask.any():
                 continue
-            vals = compute_cell_action_values(cur, bg, rule.action)
+            vals = compute_cell_action_values(cur, bg, rule.action, orig=orig)
             fire = mask & (vals >= 0)
             if fire.any():
                 nxt[fire] = vals[fire]
@@ -492,15 +518,27 @@ def _induce_cell_clauses(
     return [cl for _, cl in sorted(found, key=lambda x: x[0])[:3]]
 
 
-def _candidate_actions(pairs: Sequence[Tuple[np.ndarray, np.ndarray]]) -> Tuple[List[int], List[str]]:
+def _candidate_actions(
+    pairs: Sequence[Tuple[np.ndarray, np.ndarray]],
+    orig_inputs: Optional[Sequence[Optional[np.ndarray]]] = None,
+) -> Tuple[List[int], List[str]]:
     """Derive active colours and narrowed cellular actions from `(inp, out)` diffs."""
     active_cols = set()
     painted_cols = set()
     erased_any = False
     static_cols = None
-    for inp, out in pairs:
+    can_restore = False
+    for idx, (inp, out) in enumerate(pairs):
         bg = background_of(inp)
         diff = inp != out
+        orig = orig_inputs[idx] if (orig_inputs is not None and idx < len(orig_inputs)) else None
+        if orig is not None and orig.shape == inp.shape:
+            obg = background_of(orig)
+            for c in np.unique(orig):
+                if int(c) != obg:
+                    active_cols.add(int(c))
+            if np.any(diff & (orig == out)):
+                can_restore = True
         for c in np.unique(inp):
             if int(c) != bg:
                 active_cols.add(int(c))
@@ -514,14 +552,17 @@ def _candidate_actions(pairs: Sequence[Tuple[np.ndarray, np.ndarray]]) -> Tuple[
         unch = {int(c) for c in np.unique(inp) if int(c) != bg and not np.any(diff & (inp == c))}
         static_cols = unch if static_cols is None else (static_cols & unch)
 
-    actions: List[str] = [
+    actions: List[str] = []
+    if can_restore:
+        actions.append("restore_orig")
+    actions.extend([
         "adopt_4nb_nonwall",
         "adopt_4nb",
         "adopt_8nb_nonwall",
         "adopt_8nb",
         "adopt_between_ray",
         "adopt_between_4",
-    ]
+    ])
     for c in sorted(static_cols or ()):
         actions.append(f"adopt_4nb_excl_{c}")
         actions.append(f"adopt_8nb_excl_{c}")
@@ -542,16 +583,18 @@ def _induce_for_subset(
     actions: Sequence[str],
     deadline: float,
     max_steps: int = 32,
+    orig_inputs: Optional[Sequence[Optional[np.ndarray]]] = None,
 ) -> Optional[List[CellularRule]]:
     """Induce a 1- or 2-rule closed-loop cellular policy matching ALL `pairs`."""
     # Precompute predicates & action values on `inp` and `out` for every pair
     cache = []
-    for inp, out in pairs:
+    for idx, (inp, out) in enumerate(pairs):
+        orig = orig_inputs[idx] if (orig_inputs is not None and idx < len(orig_inputs)) else None
         bg = background_of(inp)
-        p_in = cell_predicates(inp, bg, active_cols)
-        p_out = cell_predicates(out, bg, active_cols)
+        p_in = cell_predicates(inp, bg, active_cols, orig=orig)
+        p_out = cell_predicates(out, bg, active_cols, orig=orig)
         diff = inp != out
-        cache.append((inp, out, bg, p_in, p_out, diff))
+        cache.append((inp, out, bg, p_in, p_out, diff, orig))
 
     # 1. Single-rule policies (colour-free propagation first, then constant paint)
     for action in actions:
@@ -560,9 +603,9 @@ def _induce_for_subset(
         pos_vecs: Dict[str, List[np.ndarray]] = {}
         neg_vecs: Dict[str, List[np.ndarray]] = {}
         viable = True
-        for inp, out, bg, p_in, p_out, diff in cache:
-            v_in = compute_cell_action_values(inp, bg, action)
-            v_out = compute_cell_action_values(out, bg, action)
+        for inp, out, bg, p_in, p_out, diff, orig in cache:
+            v_in = compute_cell_action_values(inp, bg, action, orig=orig)
+            v_out = compute_cell_action_values(out, bg, action, orig=orig)
             # Frontier positives: changed cells already explainable at `inp`, OR
             # if none (pure multi-wave), cells explainable in `out` minus self.
             front = diff & (v_in == out)
@@ -590,8 +633,8 @@ def _induce_for_subset(
         for cl in clauses_list:
             rule = CellularRule(action, cl)
             if all(
-                np.array_equal(run_cellular_rules([rule], inp, active_cols, max_steps=max_steps)[0], out)
-                for inp, out, _, _, _, _ in cache
+                np.array_equal(run_cellular_rules([rule], inp, active_cols, max_steps=max_steps, orig=orig)[0], out)
+                for inp, out, _, _, _, _, orig in cache
             ):
                 return [rule]
 
@@ -602,8 +645,8 @@ def _induce_for_subset(
         if time.time() >= deadline:
             return None
         ok_all = True
-        for inp, out, bg, _, _, diff in cache:
-            v_in = compute_cell_action_values(inp, bg, action)
+        for inp, out, bg, _, _, diff, orig in cache:
+            v_in = compute_cell_action_values(inp, bg, action, orig=orig)
             if diff.any() and not np.any(diff & (v_in == out)):
                 ok_all = False
                 break
@@ -617,9 +660,9 @@ def _induce_for_subset(
                 return None
             pos_vecs = {}
             neg_vecs = {}
-            for inp, out, bg, p_in, p_out, diff in cache:
-                v_in = compute_cell_action_values(inp, bg, action)
-                v_out = compute_cell_action_values(out, bg, action)
+            for inp, out, bg, p_in, p_out, diff, orig in cache:
+                v_in = compute_cell_action_values(inp, bg, action, orig=orig)
+                v_out = compute_cell_action_values(out, bg, action, orig=orig)
                 front = diff & (v_in == out)
                 neg_in = ((~diff) & (v_in >= 0) & (v_in != inp)) | (diff & (v_in >= 0) & (v_in != out))
                 neg_out = (v_out >= 0) & (v_out != out)
@@ -642,8 +685,11 @@ def _induce_for_subset(
                 for r2 in rule_pool[a2]:
                     for pair_rules in ([r1, r2], [r2, r1]):
                         if all(
-                            np.array_equal(run_cellular_rules(pair_rules, inp, active_cols, max_steps=max_steps)[0], out)
-                            for inp, out, _, _, _, _ in cache
+                            np.array_equal(
+                                run_cellular_rules(pair_rules, inp, active_cols, max_steps=max_steps, orig=orig)[0],
+                                out,
+                            )
+                            for inp, out, _, _, _, _, orig in cache
                         ):
                             return pair_rules
     return None
@@ -673,8 +719,15 @@ def solve_cellular_policy(
     seconds: float = 1.5,
     max_steps: int = 32,
     min_loo_rate: float = 0.75,
+    orig_inputs: Optional[Sequence[np.ndarray]] = None,
+    orig_test: Optional[np.ndarray] = None,
 ) -> CellularFound:
-    """Zero-training closed-loop cellular RL solver with strict LOO verification."""
+    """Zero-training closed-loop cellular RL solver with strict LOO verification.
+
+    When invoked as an `LLM -> CPU-RL` residual finisher (`pairs = [(mid_i, out_i)]`),
+    optional `orig_inputs` / `orig_test` expose the original unmutated grids so the
+    cellular policy can induce general input-preservation guards (`restore_orig`).
+    """
     t0 = time.time()
     train_pairs = [(np.asarray(i, dtype=int), np.asarray(o, dtype=int)) for i, o in pairs]
     if not train_pairs or any(i.shape != o.shape for i, o in train_pairs):
@@ -682,9 +735,22 @@ def solve_cellular_policy(
     if all(np.array_equal(i, o) for i, o in train_pairs):
         return CellularFound(solved=False, verified=False, seconds=time.time() - t0)
 
+    test_arr = np.asarray(test_input, dtype=int)
+    use_orig = (
+        orig_inputs is not None
+        and orig_test is not None
+        and len(orig_inputs) == len(train_pairs)
+        and all(np.asarray(oi).shape == m.shape for oi, (m, _) in zip(orig_inputs, train_pairs))
+        and np.asarray(orig_test).shape == test_arr.shape
+    )
+    orig_train: Optional[List[np.ndarray]] = (
+        [np.asarray(oi, dtype=int) for oi in orig_inputs] if use_orig and orig_inputs is not None else None
+    )
+    orig_te: Optional[np.ndarray] = np.asarray(orig_test, dtype=int) if (use_orig and orig_test is not None) else None
+
     deadline = t0 + seconds
-    active_cols, actions = _candidate_actions(train_pairs)
-    prog = _induce_for_subset(train_pairs, active_cols, actions, deadline, max_steps=max_steps)
+    active_cols, actions = _candidate_actions(train_pairs, orig_inputs=orig_train)
+    prog = _induce_for_subset(train_pairs, active_cols, actions, deadline, max_steps=max_steps, orig_inputs=orig_train)
     if prog is None:
         return CellularFound(solved=False, verified=False, seconds=time.time() - t0)
 
@@ -696,18 +762,25 @@ def solve_cellular_policy(
             if time.time() >= deadline:
                 break
             sub = [p for idx, p in enumerate(train_pairs) if idx != k]
-            sub_cols, sub_acts = _candidate_actions(sub)
-            sub_prog = _induce_for_subset(sub, sub_cols, sub_acts, deadline, max_steps=max_steps)
+            sub_orig = [orig_train[idx] for idx in range(n) if idx != k] if orig_train is not None else None
+            sub_cols, sub_acts = _candidate_actions(sub, orig_inputs=sub_orig)
+            sub_prog = _induce_for_subset(sub, sub_cols, sub_acts, deadline, max_steps=max_steps, orig_inputs=sub_orig)
             if sub_prog is None:
                 continue
-            pred_k, _ = run_cellular_rules(sub_prog, train_pairs[k][0], sub_cols, max_steps=max_steps)
+            pred_k, _ = run_cellular_rules(
+                sub_prog,
+                train_pairs[k][0],
+                sub_cols,
+                max_steps=max_steps,
+                orig=orig_train[k] if orig_train is not None else None,
+            )
             if np.array_equal(pred_k, train_pairs[k][1]):
                 loo_hits += 1
         loo_rate = loo_hits / n
     else:
         loo_rate = 0.0
 
-    te_grid, te_steps = run_cellular_rules(prog, np.asarray(test_input, dtype=int), active_cols, max_steps=max_steps)
+    te_grid, te_steps = run_cellular_rules(prog, test_arr, active_cols, max_steps=max_steps, orig=orig_te)
     verified = (n >= 2 and loo_rate >= min_loo_rate)
     return CellularFound(
         solved=True,
